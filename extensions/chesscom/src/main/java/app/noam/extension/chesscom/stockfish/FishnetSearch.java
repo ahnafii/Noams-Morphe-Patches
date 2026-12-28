@@ -120,12 +120,12 @@ public final class FishnetSearch {
         if (San.checkmate(fen)) {
             float score = whiteToMove ? -Engine.MATE_SCORE : Engine.MATE_SCORE;
             return new Engine.Result(new ArrayList<>(), score, 0, 0, true, new ArrayList<>(),
-                Collections.emptyList(), new float[]{score});
+                Collections.emptyList(), new float[]{score}, new boolean[]{false}, new int[]{0});
         }
         boolean stalemate = San.stalemate(fen);
         if (stalemate || San.insufficientMaterial(fen)) {
             return new Engine.Result(new ArrayList<>(), 0f, 0, 0, stalemate, new ArrayList<>(),
-                Collections.emptyList(), new float[]{0f});
+                Collections.emptyList(), new float[]{0f}, new boolean[]{false}, new int[]{0});
         }
         return null;
     }

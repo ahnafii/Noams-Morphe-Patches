@@ -61,9 +61,13 @@ public final class Engine {
         public final List<List<String>> variations;
         /** Every requested line's score in pawns from White's side, in line order. */
         public final float[] lineScores;
+        /** Whether each line's score is exact rather than only a UCI lower/upper bound. */
+        public final boolean[] exactLines;
+        /** Search depth for each line's latest score. */
+        public final int[] lineDepths;
 
         Result(List<String> moves, float score, int mate, int depth, boolean over, List<String> pv,
-               List<List<String>> variations, float[] lineScores) {
+               List<List<String>> variations, float[] lineScores, boolean[] exactLines, int[] lineDepths) {
             this.moves = moves;
             this.score = score;
             this.mate = mate;
@@ -72,6 +76,8 @@ public final class Engine {
             this.pv = pv;
             this.variations = variations;
             this.lineScores = lineScores;
+            this.exactLines = exactLines;
+            this.lineDepths = lineDepths;
         }
 
         public boolean valid() {
@@ -199,6 +205,7 @@ public final class Engine {
         String[] firstMoves = new String[lines];
         float[] scores = new float[lines];
         boolean[] exact = new boolean[lines];
+        int[] lineDepth = new int[lines];
         @SuppressWarnings("unchecked")
         List<String>[] pvs = new List[lines];
         int mate = 0, reached = 0, reported = 0;
@@ -262,8 +269,13 @@ public final class Engine {
             }
             if (!scored || pv < 1 || pv > lines) continue;
             int index = pv - 1;
-            // A fail-high or fail-low line only carries a bound.
-            if (bound && exact[index]) continue;
+            if (depth < lineDepth[index] || bound && exact[index] && depth == lineDepth[index]) continue;
+            if (depth > lineDepth[index]) {
+                lineDepth[index] = depth;
+                exact[index] = false;
+                firstMoves[index] = null;
+                pvs[index] = null;
+            }
             if (depth == 0 && pvStart < 0) over = true;
 
             float score;
@@ -276,14 +288,12 @@ public final class Engine {
                 score = (whiteToMove ? value : -value) / 100f;
             }
             scores[index] = score;
-            if (!bound) exact[index] = true;
-            if (pvStart > 0 && pvStart < t.length) {
+            exact[index] = !bound;
+            if (!bound && pvStart > 0 && pvStart < t.length) {
                 firstMoves[index] = t[pvStart];
-                if (!bound) {
-                    List<String> fullLine = new ArrayList<>(t.length - pvStart);
-                    for (int k = pvStart; k < t.length; k++) fullLine.add(t[k]);
-                    pvs[index] = fullLine;
-                }
+                List<String> fullLine = new ArrayList<>(t.length - pvStart);
+                for (int k = pvStart; k < t.length; k++) fullLine.add(t[k]);
+                pvs[index] = fullLine;
             }
             if (index == 0) {
                 reached = Math.max(reached, depth);
@@ -296,15 +306,15 @@ public final class Engine {
                 if (now - lastReport >= PROGRESS_INTERVAL_MS) {
                     reported = depth;
                     lastReport = now;
-                    progress.onProgress(result(firstMoves, scores, mate, depth, false, null, pvs));
+                    progress.onProgress(result(firstMoves, scores, exact, lineDepth, mate, depth, false, null, pvs));
                 }
             }
         }
-        return result(firstMoves, scores, mate, reached, over, bestmove, pvs);
+        return result(firstMoves, scores, exact, lineDepth, mate, reached, over, bestmove, pvs);
     }
 
-    private static Result result(String[] firstMoves, float[] scores, int mate, int depth, boolean over,
-                                  String bestmove, List<String>[] pvs) {
+    private static Result result(String[] firstMoves, float[] scores, boolean[] exact, int[] lineDepths,
+                                 int mate, int depth, boolean over, String bestmove, List<String>[] pvs) {
         String[] moves = firstMoves.clone();
         if (bestmove != null) moves[0] = bestmove;
         List<String> list = new ArrayList<>();
@@ -318,12 +328,13 @@ public final class Engine {
         for (List<String> line : pvs) {
             variations.add(line == null ? Collections.emptyList() : new ArrayList<>(line));
         }
-        return new Result(list, scores[0], mate, depth, finished, pv, variations, scores.clone());
+        return new Result(list, scores[0], mate, depth, finished, pv, variations, scores.clone(), exact.clone(),
+            lineDepths.clone());
     }
 
     private static Result empty() {
         return new Result(new ArrayList<>(), 0f, 0, 0, false, new ArrayList<>(),
-            Collections.emptyList(), new float[0]);
+            Collections.emptyList(), new float[0], new boolean[0], new int[0]);
     }
 
     /** The transposition table, sized from the phone's memory. */

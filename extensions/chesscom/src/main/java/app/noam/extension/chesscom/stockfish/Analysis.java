@@ -72,6 +72,7 @@ public final class Analysis {
     private static final String RANK_END = "stockfish_rank_end";
     private static final String LAST_RECAP = "stockfish_last_recap";
     private static final int MAX_MOVE_RANK = 50;
+    private static final float MAX_ALTERNATIVE_LOSS = 0.5f;
     private static final String ARROWS = "stockfish_arrows";
     private static final String BAR = "stockfish_bar";
     private static final String LIVE_GAMES = "stockfish_live_games";
@@ -531,7 +532,10 @@ public final class Analysis {
             debug("No valid Stockfish result was available to display.");
             return;
         }
-        int displayedRank = playerToMove ? selectedRank : opponentPreferredRank(result, fen, selectedRank);
+        int preferredRank = playerToMove ? selectedRank : opponentPreferredRank(result, fen, selectedRank);
+        int displayedRank = finalResult
+            ? safeRank(result, preferredRank, isWhiteToMove(fen))
+            : 1;
         int[][] moves = arrows() ? predictionMoves(result, playerToMove, displayedRank) : new int[0][];
         float score = withBar && bar() ? result.score : Float.NaN;
         if (finalResult && fen.equals(wanted)) {
@@ -548,7 +552,7 @@ public final class Analysis {
             }
             View view = screen.get();
             if (view != null) {
-                lastEvaluatedPosition = new EvaluatedPosition(fen, screenName, view, result, selectedRank, bookMove);
+                lastEvaluatedPosition = new EvaluatedPosition(fen, screenName, view, result, displayedRank, bookMove);
             }
         }
         RatedMove ratedMove = arrows() && !playerToMove ? lastRatedMove : null;
@@ -599,6 +603,37 @@ public final class Analysis {
             };
         }
         return count == moves.length ? moves : Arrays.copyOf(moves, count);
+    }
+
+    private static int safeRank(Engine.Result result, int preferredRank, boolean whiteToMove) {
+        if (result.moves.isEmpty() || result.lineScores.length == 0 || result.exactLines.length == 0
+            || result.lineDepths.length == 0 || !result.exactLines[0]) return 1;
+        int count = Math.min(
+            result.moves.size(),
+            Math.min(result.lineScores.length,
+                Math.min(result.exactLines.length, Math.min(result.lineDepths.length, result.variations.size())))
+        );
+        int low = Math.max(1, rankStart());
+        int high = Math.min(rankEnd(), count);
+        if (isSafeRank(result, preferredRank, whiteToMove, count)) return preferredRank;
+
+        List<Integer> safe = new ArrayList<>();
+        for (int rank = low; rank <= high; rank++) {
+            if (isSafeRank(result, rank, whiteToMove, count)) safe.add(rank);
+        }
+        if (safe.isEmpty()) return 1;
+        return safe.get(ThreadLocalRandom.current().nextInt(safe.size()));
+    }
+
+    private static boolean isSafeRank(Engine.Result result, int rank, boolean whiteToMove, int count) {
+        if (rank < 1 || rank > count || !result.exactLines[rank - 1]
+            || result.lineDepths[rank - 1] < result.depth - 2
+            || result.variations.get(rank - 1).isEmpty()) return false;
+        float candidateScore = result.lineScores[rank - 1];
+        if (Float.isNaN(candidateScore) || Float.isInfinite(candidateScore)
+            || Float.isNaN(result.score) || Float.isInfinite(result.score)) return false;
+        float loss = (result.score - candidateScore) * (whiteToMove ? 1f : -1f);
+        return loss <= MAX_ALTERNATIVE_LOSS;
     }
 
     private static int opponentPreferredRank(Engine.Result result, String fen, int fallbackRank) {
