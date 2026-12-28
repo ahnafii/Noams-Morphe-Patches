@@ -168,15 +168,16 @@ public final class Arrows {
     }
 
     /** Stockfish's result for the position on the board of {@code screen}. */
-    public static void showEngine(View screen, int[][] moves, float score, int mate, boolean over, boolean disclosure) {
+    public static boolean showEngine(View screen, int[][] moves, float score, int mate, boolean over, boolean disclosure) {
         Marks marks = marksNear(screen);
-        if (marks == null) return;
+        if (marks == null) return false;
         marks.engineMoves = moves;
         marks.engineScore = score;
         marks.engineMate = mate;
         marks.engineOver = over;
         marks.engineDisclosure = disclosure;
         marks.invalidate();
+        return true;
     }
 
     public static void clearEngine(View screen) {

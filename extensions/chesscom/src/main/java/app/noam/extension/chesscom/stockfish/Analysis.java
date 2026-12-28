@@ -60,6 +60,7 @@ public final class Analysis {
     private static final String ARROWS = "stockfish_arrows";
     private static final String BAR = "stockfish_bar";
     private static final String LIVE_GAMES = "stockfish_live_games";
+    private static final String DEBUG_STATUS = "stockfish_debug_status";
     /** The engine holds its network in memory, so it stops when nothing has asked for a while. */
     private static final long IDLE_MS = 120_000;
 
@@ -79,6 +80,7 @@ public final class Analysis {
     private static volatile boolean searching;
     private static boolean failed;
     private static Method fenGetter;
+    private static volatile String lastDebugStatus = "No Stockfish board callback recorded yet.";
 
     private Analysis() {}
 
@@ -93,22 +95,43 @@ public final class Analysis {
 
     /** The board's view state got a new position. */
     public static void onPosition(Object position) {
-        if (position == null || !enabled()) return;
+        if (position == null) {
+            debug("Board hook fired with a null position.");
+            return;
+        }
+        if (!Features.stockfishPatched()) {
+            debug("Board hook fired, but the app was not patched with Stockfish analysis.");
+            return;
+        }
+        if (!Features.isEnabled(Features.STOCKFISH)) {
+            debug("Board hook fired, but Stockfish analysis is switched off in Noam's Patches.");
+            return;
+        }
         // The first position is set while the screen is still being created.
         Activity activity = Utils.topActivity();
-        if (activity == null) return;
+        if (activity == null) {
+            debug("Board hook fired, but no current Activity was found.");
+            return;
+        }
         String name = activity.getClass().getName();
         boolean withBar = SCREENS.contains(name);
         boolean botGame = isBotGame(name);
         boolean liveGame = isLiveGame(name) && !withBar;
         boolean disclose = botGame || liveGame;
+        String screenType = botGame ? "bot game" : liveGame ? "live game" : withBar ? "finished-game/explorer screen" :
+            ARROW_SCREENS.contains(name) ? "analysis/review screen" : "unsupported screen";
+        debug("Board hook on " + name + " (" + screenType + ").");
         if (liveGame && !liveGames()) {
             wanted = null;
             if (searching) ENGINE.stopSearch();
             MAIN.post(() -> Arrows.clearEngine(activity.getWindow().getDecorView()));
+            debug("Ignored live game: enable Stockfish in live games for an agreed game.");
             return;
         }
-        if (!withBar && !botGame && !liveGame && !ARROW_SCREENS.contains(name)) return;
+        if (!withBar && !botGame && !liveGame && !ARROW_SCREENS.contains(name)) {
+            debug("Ignored unsupported screen " + name + ".");
+            return;
+        }
         String fen = fen(position);
         if (fen == null) return;
         View decor = activity.getWindow().getDecorView();
@@ -118,6 +141,7 @@ public final class Analysis {
             wanted = null;
             if (searching) ENGINE.stopSearch();
             MAIN.post(() -> Arrows.clearEngine(decor));
+            debug("Skipped this position because Lichess already supplied its move.");
             return;
         }
         if (fen.equals(wanted) && wantedScreen.get() == decor) return;
@@ -125,12 +149,15 @@ public final class Analysis {
         wanted = fen;
         wantedScreen = screen;
         if (searching) ENGINE.stopSearch();
+        debug("Position accepted on " + name + "; preparing Stockfish and board overlay.");
         MAIN.removeCallbacks(IDLE);
         MAIN.post(() -> {
             View view = screen.get();
             if (view != null) {
                 Arrows.clearEngine(view);
-                if (disclose) Arrows.showEngine(view, new int[0][], Float.NaN, 0, false, true);
+                if (disclose && !Arrows.showEngine(view, new int[0][], Float.NaN, 0, false, true)) {
+                    debug("No arrow overlay is attached to this board. Check that Arrows in games was selected.");
+                }
             }
         });
         WORKER.execute(() -> analyze(fen, screen, withBar, disclose));
@@ -151,20 +178,32 @@ public final class Analysis {
     private static void analyze(String fen, WeakReference<View> screen, boolean withBar, boolean disclose) {
         if (!fen.equals(wanted)) return;
         Context context = Utils.context();
-        if (context == null) return;
+        if (context == null) {
+            debug("Cannot start Stockfish: app Context is unavailable.");
+            return;
+        }
         if (!ENGINE.ready()) {
-            if (failed || !ENGINE.start(context)) {
-                if (!failed) MAIN.post(() -> Utils.toast("Stockfish could not start on this phone"));
+            if (failed) {
+                debug("Stockfish previously failed to start; restart the app and check its logs.");
+                return;
+            }
+            if (!ENGINE.start(context)) {
+                debug("Stockfish could not start. Check that the APK includes the arm64 Stockfish library.");
+                MAIN.post(() -> Utils.toast("Stockfish could not start on this phone"));
                 failed = true;
                 return;
             }
         }
+        debug("Stockfish started; searching at depth " + depth() + " with " + lines() + " line(s).");
         searching = true;
         Engine.Result result;
         try {
             result = ENGINE.analyze(fen, depth(), lines(), partial -> publish(fen, partial, screen, withBar, disclose));
         } finally {
             searching = false;
+        }
+        if (!result.valid()) {
+            debug("Stockfish returned no valid move. Check Morphe logs for engine errors.");
         }
         publish(fen, result, screen, withBar, disclose);
         MAIN.removeCallbacks(IDLE);
@@ -178,13 +217,23 @@ public final class Analysis {
         boolean withBar,
         boolean disclose
     ) {
-        if (!fen.equals(wanted) || !result.valid()) return;
+        if (!fen.equals(wanted)) return;
+        if (!result.valid()) {
+            debug("No valid Stockfish result was available to display.");
+            return;
+        }
         int[][] moves = arrows() ? squares(result.moves) : new int[0][];
         float score = withBar && bar() ? result.score : Float.NaN;
         MAIN.post(() -> {
             View view = screen.get();
-            if (view != null && fen.equals(wanted)) {
-                Arrows.showEngine(view, moves, score, result.mate, result.over, disclose);
+            if (view == null) {
+                debug("Stockfish finished, but the board view was no longer available.");
+            } else if (!fen.equals(wanted)) {
+                debug("Discarded a Stockfish result for an older board position.");
+            } else if (Arrows.showEngine(view, moves, score, result.mate, result.over, disclose)) {
+                debug("Displayed " + moves.length + " Stockfish arrow(s) at depth " + result.depth + ".");
+            } else {
+                debug("Stockfish found " + moves.length + " move(s), but no board overlay was attached. Check that Arrows in games was selected.");
             }
         });
     }
@@ -206,15 +255,26 @@ public final class Analysis {
     private static String fen(Object position) {
         try {
             if (fenGetter == null) fenGetter = findFenGetter(position.getClass());
-            if (fenGetter == null) return null;
+            if (fenGetter == null) {
+                debug("Could not find the obfuscated FEN getter for position type " + position.getClass().getName() + ".");
+                return null;
+            }
             Object value = fenGetter.invoke(position);
-            if (!(value instanceof String)) return null;
+            if (!(value instanceof String)) {
+                debug("The position's FEN getter returned a non-string value.");
+                return null;
+            }
             String[] fields = ((String) value).trim().split(" +");
-            if (fields.length != 6 || fields[0].split("/", -1).length != 8) return null;
+            if (fields.length != 6 || fields[0].split("/", -1).length != 8) {
+                debug("The position's FEN was invalid.");
+                return null;
+            }
             StringBuilder fen = new StringBuilder(fields[0]);
             for (int i = 1; i < fields.length; i++) fen.append(' ').append(fields[i]);
             return fen.toString();
         } catch (Throwable throwable) {
+            Utils.logError("Stockfish could not read the board position", throwable);
+            debug("Reading the board position failed: " + throwable.getClass().getSimpleName() + ".");
             return null;
         }
     }
@@ -287,6 +347,20 @@ public final class Analysis {
     public static boolean liveGames() {
         SharedPreferences preferences = Features.preferences();
         return preferences != null && preferences.getBoolean(LIVE_GAMES, false);
+    }
+
+    public static String debugStatus() {
+        SharedPreferences preferences = Features.preferences();
+        return preferences == null
+            ? lastDebugStatus
+            : preferences.getString(DEBUG_STATUS, lastDebugStatus);
+    }
+
+    private static void debug(String status) {
+        lastDebugStatus = status;
+        SharedPreferences preferences = Features.preferences();
+        if (preferences != null) preferences.edit().putString(DEBUG_STATUS, status).apply();
+        Utils.log("Stockfish diagnostic: " + status);
     }
 
     public static void setLiveGames(boolean on) {

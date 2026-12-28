@@ -500,6 +500,11 @@ public final class MorpheSettingsActivity extends Activity {
             + "own. Live-game arrows are off by default and visibly marked when enabled; use them only with "
             + "everyone's agreement, then switch them off. They don't appear in puzzles. Deeper searches take "
             + "longer and use more battery."));
+
+        list.addView(header("Diagnostics"));
+        list.addView(caption(Analysis.debugStatus()));
+        list.addView(caption("Play one move, return here, and read this status. It reports the last board, "
+            + "position, engine and arrow-overlay check; it does not include the position or move data."));
     }
 
     private void renderGameReview() {
