@@ -1,3 +1,9 @@
+# [1.9.5](https://github.com/ahnafii/Noams-Morphe-Patches/compare/v1.9.4...v1.9.5) (2026-12-28)
+
+### Bug Fixes
+
+* **Chess.com:** recognize the RealGameActivity screen as a live game; analysis still requires the agreed-game opt-in
+
 # [1.9.4](https://github.com/ahnafii/Noams-Morphe-Patches/compare/v1.9.3...v1.9.4) (2026-12-28)
 
 ### Bug Fixes

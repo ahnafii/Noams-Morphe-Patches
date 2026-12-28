@@ -218,7 +218,8 @@ public final class Analysis {
     }
 
     private static boolean isLiveGame(String activityName) {
-        return activityName.startsWith("com.chess.features.live.")
+        return activityName.startsWith("com.chess.realchess.ui.game.")
+            || activityName.startsWith("com.chess.features.live.")
             || activityName.startsWith("com.chess.features.gameplayv6.ui.");
     }
 
