@@ -1,3 +1,11 @@
+# [2.0.0](https://github.com/ahnafii/Noams-Morphe-Patches/compare/v1.9.9...v2.0.0) (2026-12-28)
+
+### Features
+
+* **Chess.com:** add in-game Stockfish controls for depth, candidate lines, ranked move selection, arrows and the evaluation bar
+* **Chess.com:** add approximate think-time estimates, game-local opponent-style predictions, move explanations and a game recap
+* **Chess.com:** save mistakes as local puzzles and add animated arrows, reduced-motion support and responsive controls
+
 # [1.9.9](https://github.com/ahnafii/Noams-Morphe-Patches/compare/v1.9.8...v1.9.9) (2026-12-28)
 
 ### Features
