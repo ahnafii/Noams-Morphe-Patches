@@ -1,3 +1,9 @@
+# [1.9.7](https://github.com/ahnafii/Noams-Morphe-Patches/compare/v1.9.6...v1.9.7) (2026-12-28)
+
+### Bug Fixes
+
+* **Chess.com:** let custom dialogs inherit the app's own theme instead of Android's generic Material dialog style
+
 # [1.9.6](https://github.com/ahnafii/Noams-Morphe-Patches/compare/v1.9.5...v1.9.6) (2026-12-28)
 
 ### Features

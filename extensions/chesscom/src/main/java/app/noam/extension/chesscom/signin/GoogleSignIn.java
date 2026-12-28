@@ -40,7 +40,7 @@ public final class GoogleSignIn {
             activity.getPackageManager().getPackageInfo(MICROG, 0);
             return true;
         } catch (PackageManager.NameNotFoundException missing) {
-            new AlertDialog.Builder(activity, android.R.style.Theme_Material_Dialog_Alert)
+            new AlertDialog.Builder(activity)
                 .setTitle("Google sign-in needs MicroG-RE")
                 .setMessage("Google doesn't sign in to patched apps. MicroG-RE, a free app, does it instead: "
                     + "install it, add your Google account in it, then tap the Google button again.")

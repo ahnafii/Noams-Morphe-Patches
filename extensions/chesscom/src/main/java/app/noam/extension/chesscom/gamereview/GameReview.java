@@ -221,7 +221,7 @@ public final class GameReview {
 
     /** Asks how Lichess reviews should work (when the welcome screens did not), then runs next (if any). */
     static void askLichessMethod(Activity activity, Runnable next) {
-        new AlertDialog.Builder(activity, android.R.style.Theme_Material_Dialog_Alert)
+        new AlertDialog.Builder(activity)
             .setTitle("Analyze with Lichess")
             .setItems(METHOD_TITLES, (shown, which) -> {
                 setLichessMethod(which == 0 ? LICHESS_SERVERS : LICHESS_BOARD);

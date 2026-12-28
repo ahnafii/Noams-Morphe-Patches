@@ -99,7 +99,7 @@ final class ColorPicker {
         });
         changed.run();
 
-        AlertDialog dialog = new AlertDialog.Builder(activity, android.R.style.Theme_Material_Dialog_Alert)
+        AlertDialog dialog = new AlertDialog.Builder(activity)
             .setTitle(title)
             .setView(content)
             .setPositiveButton(android.R.string.ok, (shown, which) -> listener.onColor(Color.HSVToColor(hsv)))

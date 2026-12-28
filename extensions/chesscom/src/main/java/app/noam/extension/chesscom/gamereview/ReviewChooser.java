@@ -55,7 +55,7 @@ public final class ReviewChooser {
         GameReview.Mode[] modes = modes();
         String[] options = new String[modes.length];
         for (int i = 0; i < modes.length; i++) options[i] = title(modes[i]);
-        AlertDialog dialog = new AlertDialog.Builder(activity, android.R.style.Theme_Material_Dialog_Alert)
+        AlertDialog dialog = new AlertDialog.Builder(activity)
             .setTitle("Game Review")
             .setItems(options, (shown, which) -> {
                 if (modes[which] != GameReview.Mode.LICHESS) {
