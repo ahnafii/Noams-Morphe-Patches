@@ -52,6 +52,7 @@ public final class Analysis {
         "com.chess.features.versusbots.ui.game.",
         "com.chess.features.guidedcoachgame."
     };
+    private static final String BOT_SETUP_SCREEN = "com.chess.features.versusbots.groups.BotGameSetupActivity";
     private static final String REVIEW_SCREEN = "com.chess.gamereview.v2.GameReviewActivity";
     /**
      * The analysis boards and Game Review draw chess.com's own eval bar, so they only get the arrows;
@@ -233,13 +234,16 @@ public final class Analysis {
         List<String> screens = activeScreens(activity);
         String name = activityName;
         boolean withBar = false, botGame = false, liveGame = false, arrowScreen = false;
+        boolean botSetup = false;
         for (String screen : screens) {
             if (SCREENS.contains(screen)) withBar = true;
             if (isBotGame(screen)) botGame = true;
+            if (isBotSetup(screen)) botSetup = true;
             if (isLiveGame(screen)) liveGame = true;
             if (ARROW_SCREENS.contains(screen)) arrowScreen = true;
             if (!screen.equals(activityName) &&
-                (isBotGame(screen) || isLiveGame(screen) || SCREENS.contains(screen) || ARROW_SCREENS.contains(screen))) {
+                (isBotGame(screen) || isBotSetup(screen) || isLiveGame(screen) || SCREENS.contains(screen)
+                    || ARROW_SCREENS.contains(screen))) {
                 name = screen;
             }
         }
@@ -247,7 +251,7 @@ public final class Analysis {
         boolean disclose = botGame || liveGame;
         final boolean showBar = withBar;
         String screenType = botGame ? "bot game" : liveGame ? "live game" : withBar ? "finished-game/explorer screen" :
-            arrowScreen ? "analysis/review screen" : "unsupported screen";
+            arrowScreen ? "analysis/review screen" : botSetup ? "bot setup" : "unsupported screen";
         debug("Board hook on " + name + " (" + screenType + ", host " + activityName + ").");
         if (liveGame && !liveGames()) {
             wanted = null;
@@ -255,6 +259,11 @@ public final class Analysis {
             if (searching) ENGINE.stopSearch();
             MAIN.post(() -> Arrows.clearEngine(activity.getWindow().getDecorView()));
             debug("Ignored live game: enable Stockfish in live games for an agreed game.");
+            return;
+        }
+        if (botSetup && !withBar && !botGame && !liveGame && !arrowScreen) {
+            resetMoveTracking();
+            debug("Skipped the bot setup screen; Stockfish analysis starts when the game board opens.");
             return;
         }
         if (!withBar && !botGame && !liveGame && !arrowScreen) {
@@ -409,6 +418,10 @@ public final class Analysis {
         return false;
     }
 
+    private static boolean isBotSetup(String activityName) {
+        return BOT_SETUP_SCREEN.equals(activityName);
+    }
+
     private static List<String> activeScreens(Activity activity) {
         List<String> screens = new ArrayList<>();
         String host = activity.getClass().getName();
@@ -555,7 +568,8 @@ public final class Analysis {
                 playerToMove,
                 ratedMove == null ? null : new int[]{ratedMove.from, ratedMove.to},
                 ratedMove == null ? null : ratedMove.category,
-                result.moves.isEmpty() ? 1 : Math.min(displayedRank, result.moves.size())
+                result.moves.isEmpty() ? 1 : Math.min(displayedRank, result.moves.size()),
+                playerToMove ? estimateThinkTimeBadge(result, displayedRank, bookMove) : "OPPONENT PREDICTION"
             )) {
                 debug("Displayed " + moves.length + " principal-variation arrow(s) at depth " + result.depth + ".");
             } else {
@@ -681,6 +695,18 @@ public final class Analysis {
         return "About 5-12 seconds · rough estimate";
     }
 
+    private static String estimateThinkTimeBadge(Engine.Result result, int rank, boolean bookMove) {
+        if (bookMove) return "~1-2s";
+        if (result.moves.size() <= 1) return "~1-3s";
+        float[] scores = result.lineScores;
+        float gap = scores.length > 1 ? Math.abs(scores[0] - scores[1]) : 0f;
+        if (rank == 1 && gap >= 2f) return "~2-5s";
+        if (rank >= 10 || result.moves.size() >= 20) return "~15-30s";
+        if (rank >= 4 || gap < 0.25f) return "~8-18s";
+        if (gap >= 0.9f) return "~3-7s";
+        return "~5-12s";
+    }
+
     private static MoveToRate moveToRate(EvaluatedPosition previous, String fen, String screenName, View screen) {
         if (previous == null || !previous.screenName.equals(screenName) || previous.screen.get() != screen
             || !previous.fen.equals(wanted) || !isSinglePly(previous.fen, fen)) return null;
@@ -783,6 +809,11 @@ public final class Analysis {
     private static String rateMove(MoveToRate move, Engine.Result afterResult, String fen, boolean bookMove) {
         float afterScore = afterResult.score;
         if (Float.isNaN(afterScore) || Float.isInfinite(afterScore)) return null;
+        if (bookMove) return "BOOK";
+        boolean best = isBestMove(move);
+        if (best && isBrilliantSacrifice(move, afterResult, fen)) return "BRILLIANT";
+        if (best) return "BEST";
+
         String judgment = LichessMath.judgment(
             move.beforeScore, move.beforeMate, afterScore, afterResult.mate, move.whiteMoved
         );
@@ -790,13 +821,6 @@ public final class Analysis {
             return LichessMath.lostMate(move.beforeScore, move.beforeMate, afterScore, afterResult.mate, move.whiteMoved)
                 ? "MISS" : judgment.toUpperCase(Locale.ROOT);
         }
-        if (bookMove) return "BOOK";
-        if (isForced(move)) return "FORCED";
-        boolean best = isBestMove(move);
-        if (best && isBrilliantSacrifice(move, afterResult, fen)) return "BRILLIANT";
-        if (best && hasOnlyGoodMove(move)) return "GREAT_FIND";
-        if (isTrickyMove(move, afterResult)) return "TRICKY";
-        if (best) return "BEST";
         return LichessMath.unjudged(
             move.beforeScore, move.beforeMate, afterScore, afterResult.mate, move.whiteMoved
         ).toUpperCase(Locale.ROOT);
@@ -809,28 +833,22 @@ public final class Analysis {
             || reply.charAt(3) < '1' || reply.charAt(3) > '8') return false;
         int replyTo = reply.charAt(2) - 'a' + 8 * (reply.charAt(3) - '1');
         if (replyTo != move.to) return false;
-        char[] board = boardFromFen(fen);
-        if (board == null || !isPieceOfColor(board[move.to], move.whiteMoved)) return false;
-        char piece = Character.toLowerCase(board[move.to]);
-        return piece == 'q' || piece == 'r' || piece == 'b' || piece == 'n';
+        int replyFrom = squareFromUci(reply, 0);
+        char[] before = boardFromFen(move.beforeFen), after = boardFromFen(fen);
+        if (replyFrom < 0 || before == null || after == null) return false;
+        char piece = before[move.from];
+        if (!isPieceOfColor(piece, move.whiteMoved) || after[move.to] != piece
+            || !isPieceOfColor(after[replyFrom], !move.whiteMoved)) return false;
+        char type = Character.toLowerCase(piece);
+        if (type != 'n' && type != 'b' && type != 'r' && type != 'q') return false;
+
+        // A recapture alone is not a brilliant sacrifice; the engine must still hold the evaluation.
+        float improvement = (afterResult.score - move.beforeScore) * (move.whiteMoved ? 1f : -1f);
+        return improvement >= -0.2f;
     }
 
     private static boolean isBestMove(MoveToRate move) {
         return move.bestMove != null && move.bestMove.equals(move.playedMove);
-    }
-
-    private static boolean isForced(MoveToRate move) {
-        return move.requestedLines > 1 && move.candidateCount == 1;
-    }
-
-    private static boolean isTrickyMove(MoveToRate move, Engine.Result afterResult) {
-        return move.requestedLines > 1 && !afterResult.over && afterResult.moves.size() == 1;
-    }
-
-    private static boolean hasOnlyGoodMove(MoveToRate move) {
-        if (move.candidateCount < 2 || move.lineScores.length < 2) return false;
-        float sign = move.whiteMoved ? 1f : -1f;
-        return sign * (move.lineScores[0] - move.lineScores[1]) >= 1f;
     }
 
     private static void resetMoveTracking() {
@@ -1011,7 +1029,6 @@ public final class Analysis {
             case "BEST": reason = "It matched Stockfish's top move."; break;
             case "BRILLIANT": reason = "The engine found a strong sacrifice in your move."; break;
             case "GREAT_FIND": reason = "It was the standout move among the engine's candidates."; break;
-            case "FORCED": reason = "There was only one viable move."; break;
             case "BOOK": reason = "It follows the offline opening book."; break;
             case "BLUNDER":
             case "MISTAKE":

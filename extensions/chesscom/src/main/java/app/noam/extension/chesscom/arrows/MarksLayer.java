@@ -239,7 +239,7 @@ final class MarksLayer extends View {
         for (ManualArrow arrow : manualArrows) {
             drawArrow(canvas, arrow.from, arrow.to, size, flip, arrow.progress, true);
         }
-        if (marks.engineDisclosure) drawEngineDisclosure(canvas, size, marks.engineRank);
+        if (marks.engineDisclosure) drawEngineDisclosure(canvas, size, marks.engineRank, marks.engineThinkTime);
         else if (marks.engineRank > 1) drawRankBadge(canvas, size, marks.engineRank);
         if (marks.drawing && marks.start != Board.NONE) drawDrawingPreview(canvas, size, flip);
         else previewX = Float.NaN;
@@ -326,8 +326,10 @@ final class MarksLayer extends View {
         return start + (end - start) * progress;
     }
 
-    private void drawEngineDisclosure(Canvas canvas, float size, int rank) {
-        String text = "ENGINE ASSIST ON  ·  #" + rank;
+    private void drawEngineDisclosure(Canvas canvas, float size, int rank, String thinkTime) {
+        String text = thinkTime == null ? "HUMAN TIME · ANALYZING"
+            : "OPPONENT PREDICTION".equals(thinkTime) ? "OPPONENT PREDICTION · #" + rank
+            : "HUMAN " + thinkTime + " · #" + rank;
         drawPill(canvas, size, text);
     }
 
@@ -355,7 +357,7 @@ final class MarksLayer extends View {
         canvas.scale(moveBadgeScale, moveBadgeScale, centerX, centerY);
         Drawable icon = classificationIcon(category);
         if (icon != null) {
-            float dimension = size * 0.48f;
+            float dimension = size * 0.34f;
             float left = Math.max(0f, Math.min(size * 8 - dimension, centerX - dimension / 2));
             float top = Math.max(0f, Math.min(size * 8 - dimension, centerY - dimension / 2));
             icon.setBounds(Math.round(left), Math.round(top), Math.round(left + dimension), Math.round(top + dimension));
@@ -370,14 +372,12 @@ final class MarksLayer extends View {
             case "BRILLIANT": symbol = "!!"; color = 0xFF1BA5B8; break;
             case "GREAT":
             case "GREAT_FIND": symbol = "★"; color = 0xFF5C7FFF; break;
-            case "TRICKY": symbol = "!?"; color = 0xFF9B7FEA; break;
             case "BEST": symbol = "★"; color = 0xFF81B64C; break;
             case "EXCELLENT": symbol = "!"; color = 0xFF81B64C; break;
             case "GOOD": symbol = "✓"; color = 0xFF81B64C; break;
             case "INACCURACY": symbol = "?!"; color = 0xFFF0C15C; break;
             case "MISTAKE": symbol = "?"; color = 0xFFE69F00; break;
             case "BLUNDER": symbol = "??"; color = 0xFFDF5353; break;
-            case "FORCED": symbol = "="; color = 0xFF8A8886; break;
             case "MISS": symbol = "X"; color = 0xFFDF5353; break;
             default: return;
         }
@@ -412,9 +412,10 @@ final class MarksLayer extends View {
     }
 
     private Drawable classificationIcon(String category) {
-        if (classificationIcons.containsKey(category)) return classificationIcons.get(category);
+        String classification = "GREAT_FIND".equals(category) ? "GREAT" : category;
+        if (classificationIcons.containsKey(classification)) return classificationIcons.get(classification);
         Drawable icon = null;
-        int resource = GameReview.classificationIcon(category);
+        int resource = GameReview.classificationIcon(classification);
         if (resource != 0) {
             try {
                 icon = getResources().getDrawable(resource, getContext().getTheme());
@@ -422,7 +423,7 @@ final class MarksLayer extends View {
                 Utils.logError("Chess.com classification drawable could not be loaded", exception);
             }
         }
-        classificationIcons.put(category, icon);
+        classificationIcons.put(classification, icon);
         return icon;
     }
 

@@ -43,6 +43,7 @@ public final class Arrows {
         boolean engineOver;
         boolean engineDisclosure;
         int engineRank = 1;
+        String engineThinkTime;
         boolean playerToMove = true;
         int[] ratedMove;
         String moveCategory;
@@ -218,6 +219,24 @@ public final class Arrows {
         String moveCategory,
         int engineRank
     ) {
+        return showEngine(
+            screen, moves, score, mate, over, disclosure, playerToMove, ratedMove, moveCategory, engineRank, null
+        );
+    }
+
+    public static boolean showEngine(
+        View screen,
+        int[][] moves,
+        float score,
+        int mate,
+        boolean over,
+        boolean disclosure,
+        boolean playerToMove,
+        int[] ratedMove,
+        String moveCategory,
+        int engineRank,
+        String engineThinkTime
+    ) {
         Marks marks = marksNear(screen);
         if (marks == null) return false;
         marks.engineMoves = moves;
@@ -226,6 +245,7 @@ public final class Arrows {
         marks.engineOver = over;
         marks.engineDisclosure = disclosure;
         marks.engineRank = Math.max(1, engineRank);
+        marks.engineThinkTime = engineThinkTime;
         marks.playerToMove = playerToMove;
         marks.ratedMove = ratedMove;
         marks.moveCategory = moveCategory;
@@ -236,11 +256,13 @@ public final class Arrows {
     public static void clearEngine(View screen) {
         Marks marks = marksNear(screen);
         if (marks == null || (marks.engineMoves.length == 0 && Float.isNaN(marks.engineScore)
-            && !marks.engineDisclosure && marks.ratedMove == null && marks.moveCategory == null)) return;
+            && !marks.engineDisclosure && marks.ratedMove == null && marks.moveCategory == null
+            && marks.engineThinkTime == null)) return;
         marks.engineMoves = new int[0][];
         marks.engineScore = Float.NaN;
         marks.engineDisclosure = false;
         marks.engineRank = 1;
+        marks.engineThinkTime = null;
         marks.ratedMove = null;
         marks.moveCategory = null;
         marks.invalidate();

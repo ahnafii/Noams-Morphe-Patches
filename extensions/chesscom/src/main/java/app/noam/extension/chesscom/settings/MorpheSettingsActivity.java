@@ -485,7 +485,7 @@ public final class MorpheSettingsActivity extends Activity {
             Analysis::setBar));
         show.addView(divider(16));
         show.addView(switchRow("Stockfish in live games",
-            "Turn on before an agreed game; it stays on until disabled. The board shows an ENGINE ASSIST ON badge.",
+            "Turn on before an agreed game; it stays on until disabled. On your turn, the board shows an approximate human think-time estimate.",
             Analysis.liveGames(), checked -> {
                 if (!checked) {
                     Analysis.setLiveGames(false);

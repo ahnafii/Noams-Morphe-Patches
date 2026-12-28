@@ -1,3 +1,10 @@
+# [2.0.1](https://github.com/ahnafii/Noams-Morphe-Patches/compare/v2.0.0...v2.0.1) (2026-12-28)
+
+### Bug Fixes
+
+* **Chess.com:** show the approximate human think-time estimate directly on the board and clarify the bot setup diagnostic
+* **Chess.com:** make live move ratings more conservative, avoid false Brilliant labels and use Chess.com's Great icon mapping
+
 # [2.0.0](https://github.com/ahnafii/Noams-Morphe-Patches/compare/v1.9.9...v2.0.0) (2026-12-28)
 
 ### Features
