@@ -1,7 +1,18 @@
 package app.noam.extension.chesscom.gamereview;
 
 import android.app.Activity;
-import android.app.AlertDialog;
+import android.app.Dialog;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -9,6 +20,8 @@ import java.lang.reflect.Modifier;
 
 import app.noam.extension.chesscom.Features;
 import app.noam.extension.chesscom.Utils;
+import app.noam.extension.chesscom.theme.Amoled;
+import app.noam.extension.chesscom.theme.Accent;
 
 /**
  * Game Review asks who reviews the game: chess.com's servers, Stockfish on the phone, or
@@ -28,6 +41,14 @@ public final class ReviewChooser {
             case CHESSCOM: return "Review on chess.com";
             case STOCKFISH: return "Local Stockfish";
             default: return "Analyze with Lichess";
+        }
+    }
+
+    private static String description(GameReview.Mode mode) {
+        switch (mode) {
+            case CHESSCOM: return "Use Chess.com's built-in review";
+            case STOCKFISH: return "Analyze on this device with Stockfish";
+            default: return "Review and analyze with Lichess";
         }
     }
 
@@ -53,22 +74,120 @@ public final class ReviewChooser {
         if (activity == null || method == null) return false;
 
         GameReview.Mode[] modes = modes();
-        String[] options = new String[modes.length];
-        for (int i = 0; i < modes.length; i++) options[i] = title(modes[i]);
-        AlertDialog dialog = new AlertDialog.Builder(activity)
-            .setTitle("Game Review")
-            .setItems(options, (shown, which) -> {
-                if (modes[which] != GameReview.Mode.LICHESS) {
-                    review(modes[which], method, first, second, third);
-                } else if (GameReview.lichessMethod() == null) {
-                    GameReview.askLichessMethod(activity, () -> lichess(activity, method, first, second, third));
-                } else {
-                    lichess(activity, method, first, second, third);
-                }
-            })
-            .create();
+        Dialog dialog = new Dialog(activity);
+        dialog.setContentView(chooserView(activity, modes, mode -> {
+            dialog.dismiss();
+            if (mode != GameReview.Mode.LICHESS) {
+                review(mode, method, first, second, third);
+            } else if (GameReview.lichessMethod() == null) {
+                GameReview.askLichessMethod(activity, () -> lichess(activity, method, first, second, third));
+            } else {
+                lichess(activity, method, first, second, third);
+            }
+        }));
+        dialog.setCancelable(true);
+        dialog.setCanceledOnTouchOutside(true);
+        Window window = dialog.getWindow();
+        if (window != null) window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         dialog.show();
+        if (window != null) {
+            int width = Math.min(activity.getResources().getDisplayMetrics().widthPixels - dp(activity, 48), dp(activity, 420));
+            WindowManager.LayoutParams params = window.getAttributes();
+            params.width = width;
+            params.height = WindowManager.LayoutParams.WRAP_CONTENT;
+            window.setAttributes(params);
+            window.setDimAmount(0.55f);
+        }
         return true;
+    }
+
+    private interface Choice {
+        void selected(GameReview.Mode mode);
+    }
+
+    private static View chooserView(Activity activity, GameReview.Mode[] modes, Choice choice) {
+        boolean amoled = Amoled.enabled();
+        int background = amoled ? 0xFF000000 : 0xFF262421;
+        int card = amoled ? 0xFF161616 : 0xFF312E2B;
+        int divider = amoled ? 0xFF262626 : 0xFF3C3A37;
+        int accent = Accent.current();
+
+        LinearLayout panel = new LinearLayout(activity);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(activity, 20), dp(activity, 20), dp(activity, 20), dp(activity, 14));
+        panel.setBackground(rounded(background, dp(activity, 16), 0, Color.TRANSPARENT));
+
+        TextView heading = new TextView(activity);
+        heading.setText("Game Review");
+        heading.setTextColor(Color.WHITE);
+        heading.setTextSize(20);
+        heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        panel.addView(heading);
+
+        TextView caption = new TextView(activity);
+        caption.setText("Choose how to analyze this game");
+        caption.setTextColor(0xFFB4B2B0);
+        caption.setTextSize(14);
+        LinearLayout.LayoutParams captionParams = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        captionParams.topMargin = dp(activity, 5);
+        captionParams.bottomMargin = dp(activity, 14);
+        panel.addView(caption, captionParams);
+
+        for (int i = 0; i < modes.length; i++) {
+            GameReview.Mode mode = modes[i];
+            LinearLayout row = new LinearLayout(activity);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(activity, 14), dp(activity, 11), dp(activity, 14), dp(activity, 11));
+            row.setBackground(rounded(card, dp(activity, 12), dp(activity, 1), divider));
+            row.setClickable(true);
+            row.setFocusable(true);
+
+            LinearLayout text = new LinearLayout(activity);
+            text.setOrientation(LinearLayout.VERTICAL);
+            TextView name = new TextView(activity);
+            name.setText(title(mode));
+            name.setTextColor(Color.WHITE);
+            name.setTextSize(16);
+            name.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            text.addView(name);
+
+            TextView detail = new TextView(activity);
+            detail.setText(description(mode));
+            detail.setTextColor(0xFFB4B2B0);
+            detail.setTextSize(13);
+            LinearLayout.LayoutParams detailParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            detailParams.topMargin = dp(activity, 3);
+            text.addView(detail, detailParams);
+
+            row.addView(text, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            TextView arrow = new TextView(activity);
+            arrow.setText("›");
+            arrow.setTextColor(accent);
+            arrow.setTextSize(26);
+            row.addView(arrow);
+            row.setOnClickListener(view -> choice.selected(mode));
+
+            LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rowParams.bottomMargin = i == modes.length - 1 ? 0 : dp(activity, 8);
+            panel.addView(row, rowParams);
+        }
+        return panel;
+    }
+
+    private static GradientDrawable rounded(int color, float radius, int strokeWidth, int strokeColor) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadius(radius);
+        if (strokeWidth > 0) drawable.setStroke(strokeWidth, strokeColor);
+        return drawable;
+    }
+
+    private static int dp(Activity activity, float value) {
+        return Math.round(value * activity.getResources().getDisplayMetrics().density);
     }
 
     private static void review(GameReview.Mode mode, Method method, Object first, Object second, Object third) {

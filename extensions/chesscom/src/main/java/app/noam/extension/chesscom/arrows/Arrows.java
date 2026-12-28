@@ -42,7 +42,11 @@ public final class Arrows {
         int engineMate;
         boolean engineOver;
         boolean engineDisclosure;
-        String engineMoveRating;
+        boolean playerToMove = true;
+        int[] ratedMove;
+        String moveCategory;
+        float pointerX;
+        float pointerY;
 
         boolean isEmpty() {
             return arrows.isEmpty() && squares.isEmpty();
@@ -131,20 +135,27 @@ public final class Arrows {
         Marks marks = MARKS.get(board);
         if (marks == null || !marks.drawing) return false;
         int square = squareAt(board, event.getX(), event.getY());
+        float boardSize = BoardViews.squareSize(board, board);
         ViewParent parent = board.getParent();
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 if (parent != null) parent.requestDisallowInterceptTouchEvent(true);
                 marks.start = square;
                 marks.current = square;
+                marks.pointerX = event.getX();
+                marks.pointerY = event.getY();
                 break;
             case MotionEvent.ACTION_MOVE:
                 if (square != Board.NONE) marks.current = square;
+                marks.pointerX = Math.max(0f, Math.min(event.getX(), boardSize * 8));
+                marks.pointerY = Math.max(0f, Math.min(event.getY(), boardSize * 8));
                 break;
             case MotionEvent.ACTION_UP:
                 if (marks.start != Board.NONE && square != Board.NONE) {
                     if (square == marks.start) marks.toggleSquare(square);
-                    else marks.toggleArrow(marks.start, square);
+                    else {
+                        marks.toggleArrow(marks.start, square);
+                    }
                 }
                 // Fall through: the gesture is over.
             case MotionEvent.ACTION_CANCEL:
@@ -173,11 +184,19 @@ public final class Arrows {
 
     /** Stockfish's result for the position on the board of {@code screen}. */
     public static boolean showEngine(View screen, int[][] moves, float score, int mate, boolean over, boolean disclosure) {
-        return showEngine(screen, moves, score, mate, over, disclosure, null);
+        return showEngine(screen, moves, score, mate, over, disclosure, true, null, null);
     }
 
     public static boolean showEngine(
-        View screen, int[][] moves, float score, int mate, boolean over, boolean disclosure, String moveRating
+        View screen,
+        int[][] moves,
+        float score,
+        int mate,
+        boolean over,
+        boolean disclosure,
+        boolean playerToMove,
+        int[] ratedMove,
+        String moveCategory
     ) {
         Marks marks = marksNear(screen);
         if (marks == null) return false;
@@ -186,7 +205,9 @@ public final class Arrows {
         marks.engineMate = mate;
         marks.engineOver = over;
         marks.engineDisclosure = disclosure;
-        marks.engineMoveRating = moveRating;
+        marks.playerToMove = playerToMove;
+        marks.ratedMove = ratedMove;
+        marks.moveCategory = moveCategory;
         marks.invalidate();
         return true;
     }
@@ -194,11 +215,12 @@ public final class Arrows {
     public static void clearEngine(View screen) {
         Marks marks = marksNear(screen);
         if (marks == null || (marks.engineMoves.length == 0 && Float.isNaN(marks.engineScore)
-            && !marks.engineDisclosure && marks.engineMoveRating == null)) return;
+            && !marks.engineDisclosure && marks.ratedMove == null && marks.moveCategory == null)) return;
         marks.engineMoves = new int[0][];
         marks.engineScore = Float.NaN;
         marks.engineDisclosure = false;
-        marks.engineMoveRating = null;
+        marks.ratedMove = null;
+        marks.moveCategory = null;
         marks.invalidate();
     }
 

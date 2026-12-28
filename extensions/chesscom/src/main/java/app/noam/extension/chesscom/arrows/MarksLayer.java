@@ -29,8 +29,8 @@ final class MarksLayer extends View {
     private static final float HEAD_LENGTH = 8 * 0.045f;
     private static final float HEAD_HALF_WIDTH = 8 * 0.065f / 2;
     private static final float TAIL_PADDING = 8 * 0.045f;
-    /** Stockfish's lines, best first: blue, fading for the weaker ones. */
-    private static final int[] ENGINE_COLORS = {0xCC1D6FD6, 0x801D6FD6, 0x501D6FD6};
+    private static final int PLAYER_ARROW_COLOR = 0xCC81B64C;
+    private static final int OPPONENT_ARROW_COLOR = 0xB556B4D9;
 
     private static final class ManualArrow {
         final int from;
@@ -57,8 +57,11 @@ final class MarksLayer extends View {
     private final Paint frame = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint bar = new Paint();
     private final Paint pill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint badge = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint label = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
+    private float previewX = Float.NaN;
+    private float previewY;
 
     MarksLayer(ViewGroup pieceView, View board, Arrows.Marks marks, boolean arrows) {
         super(pieceView.getContext());
@@ -75,6 +78,7 @@ final class MarksLayer extends View {
         frame.setStyle(Paint.Style.STROKE);
         frame.setColor(Arrows.ARROW_COLOR);
         pill.setColor(0xCC1E1D1B);
+        badge.setStyle(Paint.Style.FILL);
         label.setColor(0xFFFFFFFF);
         label.setTypeface(Typeface.DEFAULT_BOLD);
     }
@@ -162,23 +166,26 @@ final class MarksLayer extends View {
         }
         int[][] engine = marks.engineMoves;
         for (int i = engine.length - 1; i >= 0; i--) {
-            paint.setColor(ENGINE_COLORS[Math.min(i, ENGINE_COLORS.length - 1)]);
+            paint.setColor((i == 0) == marks.playerToMove ? PLAYER_ARROW_COLOR : OPPONENT_ARROW_COLOR);
             drawArrow(canvas, engine[i][0], engine[i][1], size, flip);
         }
         if (!Float.isNaN(marks.engineScore)) drawEval(canvas, size, flip);
+        if (!marks.playerToMove && marks.ratedMove != null && marks.moveCategory != null) {
+            paint.setColor(PLAYER_ARROW_COLOR);
+            drawArrow(canvas, marks.ratedMove[0], marks.ratedMove[1], size, flip);
+            drawMoveBadge(canvas, size, flip, marks.ratedMove[1], marks.moveCategory);
+        }
         for (ManualArrow arrow : manualArrows) {
             drawArrow(canvas, arrow.from, arrow.to, size, flip, arrow.progress, true);
         }
         if (marks.engineDisclosure) drawEngineDisclosure(canvas, size);
-        if (marks.engineMoveRating != null) drawMoveRating(canvas, size);
+        if (marks.drawing && marks.start != Board.NONE) drawDrawingPreview(canvas, size, flip);
+        else previewX = Float.NaN;
         if (marks.drawing) {
             // Drawing mode: an orange frame round the board says pieces won't move.
             float width = size * 0.06f;
             frame.setStrokeWidth(width);
             canvas.drawRect(width / 2, width / 2, size * 8 - width / 2, size * 8 - width / 2, frame);
-        }
-        if (marks.drawing && marks.start != Board.NONE && marks.current != Board.NONE && marks.current != marks.start) {
-            drawArrow(canvas, marks.start, marks.current, size, flip, 1f, true);
         }
     }
 
@@ -192,15 +199,51 @@ final class MarksLayer extends View {
         canvas.drawText(text, rect.left + pad, top + 0.7f * pad - label.ascent(), label);
     }
 
-    private void drawMoveRating(Canvas canvas, float size) {
-        label.setTextSize(size * 0.15f);
-        String text = marks.engineMoveRating;
-        float pad = size * 0.08f, top = size * 0.08f;
-        float width = label.measureText(text) + 2 * pad;
-        float left = (size * 8 - width) / 2;
-        rect.set(left, top, left + width, top + label.getTextSize() + 1.4f * pad);
-        canvas.drawRoundRect(rect, rect.height() / 2, rect.height() / 2, pill);
-        canvas.drawText(text, left + pad, top + 0.7f * pad - label.ascent(), label);
+    private void drawMoveBadge(Canvas canvas, float size, boolean flip, int square, String category) {
+        String symbol;
+        int color;
+        switch (category) {
+            case "BRILLIANT": symbol = "!!"; color = 0xFF1BA5B8; break;
+            case "GREAT": symbol = "!"; color = 0xFF8BC34A; break;
+            case "BEST": symbol = "★"; color = 0xFF81B64C; break;
+            case "GOOD": symbol = "✓"; color = 0xFF81B64C; break;
+            case "INACCURACY": symbol = "?!"; color = 0xFFF0C15C; break;
+            case "MISTAKE": symbol = "?"; color = 0xFFE69F00; break;
+            case "BLUNDER": symbol = "??"; color = 0xFFDF5353; break;
+            default: return;
+        }
+        float radius = size * 0.22f;
+        float centerX = Board.left(square, flip, size) + size * 0.79f;
+        float centerY = Board.top(square, flip, size) + size * 0.21f;
+        centerX = Math.max(radius, Math.min(size * 8 - radius, centerX));
+        centerY = Math.max(radius, Math.min(size * 8 - radius, centerY));
+        badge.setColor(0xE61E1D1B);
+        canvas.drawCircle(centerX, centerY, radius + size * 0.035f, badge);
+        badge.setColor(color);
+        canvas.drawCircle(centerX, centerY, radius, badge);
+        label.setTextSize(size * 0.19f);
+        label.setTextAlign(Paint.Align.CENTER);
+        canvas.drawText(symbol, centerX, centerY - (label.ascent() + label.descent()) / 2, label);
+        label.setTextAlign(Paint.Align.LEFT);
+    }
+
+    private void drawDrawingPreview(Canvas canvas, float size, boolean flip) {
+        float targetX = marks.pointerX, targetY = marks.pointerY;
+        if (Float.isNaN(previewX)) {
+            previewX = targetX;
+            previewY = targetY;
+        } else {
+            previewX += (targetX - previewX) * 0.4f;
+            previewY += (targetY - previewY) * 0.4f;
+            if (Math.hypot(targetX - previewX, targetY - previewY) > 0.5f) {
+                postInvalidateOnAnimation();
+            }
+        }
+        float fromX = Board.left(marks.start, flip, size) + size / 2;
+        float fromY = Board.top(marks.start, flip, size) + size / 2;
+        if (Math.hypot(previewX - fromX, previewY - fromY) > size * (TAIL_PADDING + HEAD_LENGTH)) {
+            drawArrowTo(canvas, marks.start, previewX, previewY, size, flip, 1f, true);
+        }
     }
 
     /** A bar on the board's left edge, White's share growing from White's side, and the score. */
@@ -244,10 +287,24 @@ final class MarksLayer extends View {
     }
 
     private void drawArrow(Canvas canvas, int from, int to, float size, boolean flip, float progress, boolean manual) {
+        float toX = Board.left(to, flip, size) + size / 2;
+        float toY = Board.top(to, flip, size) + size / 2;
+        drawArrow(canvas, from, to, toX, toY, size, flip, progress, manual);
+    }
+
+    private void drawArrowTo(
+        Canvas canvas, int from, float toX, float toY, float size, boolean flip, float progress, boolean manual
+    ) {
+        drawArrow(canvas, from, Board.NONE, toX, toY, size, flip, progress, manual);
+    }
+
+    private void drawArrow(
+        Canvas canvas, int from, int to, float toX, float toY, float size, boolean flip, float progress, boolean manual
+    ) {
         float fromX = Board.left(from, flip, size) + size / 2, fromY = Board.top(from, flip, size) + size / 2;
-        float toX = Board.left(to, flip, size) + size / 2, toY = Board.top(to, flip, size) + size / 2;
         float dx = toX - fromX, dy = toY - fromY;
-        int files = Math.abs(to % 8 - from % 8), ranks = Math.abs(to / 8 - from / 8);
+        int files = to == Board.NONE ? 0 : Math.abs(to % 8 - from % 8);
+        int ranks = to == Board.NONE ? 0 : Math.abs(to / 8 - from / 8);
         float n = HALF_WIDTH * size, r = HEAD_LENGTH * size, a = HEAD_HALF_WIDTH * size, tail = TAIL_PADDING * size;
 
         float[] points;

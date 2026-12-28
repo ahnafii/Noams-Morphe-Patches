@@ -1,3 +1,10 @@
+# [1.9.8](https://github.com/ahnafii/Noams-Morphe-Patches/compare/v1.9.7...v1.9.8) (2026-12-28)
+
+### Features
+
+* **Chess.com:** show move-quality symbols beside your played move and distinguish your move from the opponent's predicted reply
+* **Chess.com:** make hand-drawn arrow previews follow the finger smoothly and style the review chooser to match the app
+
 # [1.9.7](https://github.com/ahnafii/Noams-Morphe-Patches/compare/v1.9.6...v1.9.7) (2026-12-28)
 
 ### Bug Fixes

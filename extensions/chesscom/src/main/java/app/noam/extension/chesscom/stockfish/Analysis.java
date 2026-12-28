@@ -83,7 +83,7 @@ public final class Analysis {
     private static WeakReference<View> wantedScreen = new WeakReference<>(null);
     private static volatile boolean searching;
     private static volatile EvaluatedPosition lastEvaluatedPosition;
-    private static volatile String lastUserMoveRating;
+    private static volatile RatedMove lastRatedMove;
     private static boolean failed;
     private static Method fenGetter;
     private static volatile String lastDebugStatus = "No Stockfish board callback recorded yet.";
@@ -111,12 +111,28 @@ public final class Analysis {
         final float[] lineScores;
         final int candidateCount;
         final boolean whiteMoved;
+        final int from;
+        final int to;
 
-        MoveToRate(EvaluatedPosition before, boolean whiteMoved) {
+        MoveToRate(EvaluatedPosition before, boolean whiteMoved, int from, int to) {
             this.beforeScore = before.score;
             this.lineScores = before.lineScores;
             this.candidateCount = before.candidateCount;
             this.whiteMoved = whiteMoved;
+            this.from = from;
+            this.to = to;
+        }
+    }
+
+    private static final class RatedMove {
+        final int from;
+        final int to;
+        final String category;
+
+        RatedMove(int from, int to, String category) {
+            this.from = from;
+            this.to = to;
+            this.category = category;
         }
     }
 
@@ -188,6 +204,9 @@ public final class Analysis {
         String fen = fen(position);
         if (fen == null) return;
         View decor = activity.getWindow().getDecorView();
+        Boolean playerWhite = Arrows.playerIsWhite(decor);
+        boolean playerToMove = playerWhite == null || playerWhite == isWhiteToMove(fen);
+        if (playerToMove) lastRatedMove = null;
         // In a review by Lichess's servers chess.com shows Lichess's better move on each move Lichess
         // marked; Stockfish looks at the other positions live.
         if (name.equals(REVIEW_SCREEN) && GameReview.lichessReview() && GameReview.lichessArrow(fen)) {
@@ -207,6 +226,7 @@ public final class Analysis {
             previous = null;
         }
         MoveToRate moveToRate = botGame || liveGame ? moveToRate(previous, fen, analysisScreenName, decor) : null;
+        if (moveToRate != null) lastRatedMove = null;
         WeakReference<View> screen = new WeakReference<>(decor);
         wanted = fen;
         wantedScreen = screen;
@@ -222,7 +242,7 @@ public final class Analysis {
                 }
             }
         });
-        WORKER.execute(() -> analyze(fen, screen, analysisScreenName, showBar, disclose, moveToRate));
+        WORKER.execute(() -> analyze(fen, screen, analysisScreenName, showBar, disclose, moveToRate, playerToMove));
     }
 
     private static boolean isBotGame(String activityName) {
@@ -270,7 +290,13 @@ public final class Analysis {
     }
 
     private static void analyze(
-        String fen, WeakReference<View> screen, String screenName, boolean withBar, boolean disclose, MoveToRate moveToRate
+        String fen,
+        WeakReference<View> screen,
+        String screenName,
+        boolean withBar,
+        boolean disclose,
+        MoveToRate moveToRate,
+        boolean playerToMove
     ) {
         if (!fen.equals(wanted)) return;
         Context context = Utils.context();
@@ -295,14 +321,14 @@ public final class Analysis {
         Engine.Result result;
         try {
             result = ENGINE.analyze(fen, depth(), lines(),
-                partial -> publish(fen, screenName, partial, screen, withBar, disclose, moveToRate, false));
+                partial -> publish(fen, screenName, partial, screen, withBar, disclose, moveToRate, playerToMove, false));
         } finally {
             searching = false;
         }
         if (!result.valid()) {
             debug("Stockfish returned no valid move. Check Morphe logs for engine errors.");
         }
-        publish(fen, screenName, result, screen, withBar, disclose, moveToRate, true);
+        publish(fen, screenName, result, screen, withBar, disclose, moveToRate, playerToMove, true);
         MAIN.removeCallbacks(IDLE);
         MAIN.postDelayed(IDLE, IDLE_MS);
     }
@@ -315,6 +341,7 @@ public final class Analysis {
         boolean withBar,
         boolean disclose,
         MoveToRate moveToRate,
+        boolean playerToMove,
         boolean finalResult
     ) {
         if (!fen.equals(wanted)) return;
@@ -322,24 +349,34 @@ public final class Analysis {
             debug("No valid Stockfish result was available to display.");
             return;
         }
-        int[][] moves = arrows() ? predictionMoves(result) : new int[0][];
+        int[][] moves = arrows() ? predictionMoves(result, playerToMove) : new int[0][];
         float score = withBar && bar() ? result.score : Float.NaN;
         if (finalResult && fen.equals(wanted)) {
             if (moveToRate != null) {
-                String rating = rateMove(moveToRate, result.score);
-                if (rating != null) lastUserMoveRating = "YOUR " + rating;
+                String category = rateMove(moveToRate, result, fen);
+                if (category != null) lastRatedMove = new RatedMove(moveToRate.from, moveToRate.to, category);
             }
             View view = screen.get();
             if (view != null) lastEvaluatedPosition = new EvaluatedPosition(fen, screenName, view, result);
         }
-        String moveRating = arrows() ? lastUserMoveRating : null;
+        RatedMove ratedMove = arrows() && !playerToMove ? lastRatedMove : null;
         MAIN.post(() -> {
             View view = screen.get();
             if (view == null) {
                 debug("Stockfish finished, but the board view was no longer available.");
             } else if (!fen.equals(wanted)) {
                 debug("Discarded a Stockfish result for an older board position.");
-            } else if (Arrows.showEngine(view, moves, score, result.mate, result.over, disclose, moveRating)) {
+            } else if (Arrows.showEngine(
+                view,
+                moves,
+                score,
+                result.mate,
+                result.over,
+                disclose,
+                playerToMove,
+                ratedMove == null ? null : new int[]{ratedMove.from, ratedMove.to},
+                ratedMove == null ? null : ratedMove.category
+            )) {
                 debug("Displayed " + moves.length + " principal-variation arrow(s) at depth " + result.depth + ".");
             } else {
                 debug("Stockfish found " + moves.length + " move(s), but no board overlay was attached. Check that Arrows in games was selected.");
@@ -348,11 +385,11 @@ public final class Analysis {
     }
 
     /** The best move and its predicted reply from Stockfish's principal variation. */
-    private static int[][] predictionMoves(Engine.Result result) {
+    private static int[][] predictionMoves(Engine.Result result, boolean playerToMove) {
         List<String> pv = result.pv.isEmpty()
             ? (result.moves.isEmpty() ? Collections.emptyList() : Collections.singletonList(result.moves.get(0)))
             : result.pv;
-        int[][] moves = new int[Math.min(2, pv.size())][];
+        int[][] moves = new int[Math.min(playerToMove ? 2 : 1, pv.size())][];
         int count = 0;
         for (int i = 0; i < moves.length; i++) {
             String move = pv.get(i);
@@ -375,7 +412,71 @@ public final class Analysis {
         boolean whiteMoved = "w".equals(fields[1]);
         Boolean playerWhite = Arrows.playerIsWhite(screen);
         if (playerWhite == null || playerWhite != whiteMoved) return null;
-        return new MoveToRate(previous, whiteMoved);
+        int[] playedMove = playedMove(previous.fen, fen, whiteMoved);
+        return playedMove == null ? null : new MoveToRate(previous, whiteMoved, playedMove[0], playedMove[1]);
+    }
+
+    private static int[] playedMove(String beforeFen, String afterFen, boolean whiteMoved) {
+        char[] before = boardFromFen(beforeFen), after = boardFromFen(afterFen);
+        if (before == null || after == null) return null;
+
+        char king = whiteMoved ? 'K' : 'k';
+        int kingFrom = -1, kingTo = -1;
+        for (int square = 0; square < 64; square++) {
+            if (before[square] == king && after[square] != king) kingFrom = square;
+            if (after[square] == king && before[square] != king) kingTo = square;
+        }
+        if (kingFrom != -1 && kingTo != -1) return new int[]{kingFrom, kingTo};
+
+        int from = -1, to = -1;
+        for (int square = 0; square < 64; square++) {
+            if (isPieceOfColor(before[square], whiteMoved) && !isPieceOfColor(after[square], whiteMoved)) {
+                if (from != -1) return null;
+                from = square;
+            }
+            if (isPieceOfColor(after[square], whiteMoved) && before[square] != after[square]) {
+                if (to != -1) return null;
+                to = square;
+            }
+        }
+        return from == -1 || to == -1 ? null : new int[]{from, to};
+    }
+
+    private static char[] boardFromFen(String fen) {
+        String[] fields = fen.split(" +");
+        if (fields.length == 0) return null;
+        char[] board = new char[64];
+        int rank = 7, file = 0;
+        for (int i = 0; i < fields[0].length(); i++) {
+            char square = fields[0].charAt(i);
+            if (square == '/') {
+                if (file != 8 || rank == 0) return null;
+                rank--;
+                file = 0;
+            } else if (square >= '1' && square <= '8') {
+                file += square - '0';
+            } else if (isPiece(square)) {
+                if (file >= 8) return null;
+                board[rank * 8 + file++] = square;
+            } else {
+                return null;
+            }
+            if (file > 8) return null;
+        }
+        return rank == 0 && file == 8 ? board : null;
+    }
+
+    private static boolean isPiece(char piece) {
+        return "pnbrqkPNBRQK".indexOf(piece) >= 0;
+    }
+
+    private static boolean isPieceOfColor(char piece, boolean white) {
+        return piece != '\0' && Character.isUpperCase(piece) == white;
+    }
+
+    private static boolean isWhiteToMove(String fen) {
+        String[] fields = fen.split(" +");
+        return fields.length > 1 && "w".equals(fields[1]);
     }
 
     private static boolean isSinglePly(String before, String after) {
@@ -401,17 +502,32 @@ public final class Analysis {
         }
     }
 
-    private static String rateMove(MoveToRate move, float afterScore) {
+    private static String rateMove(MoveToRate move, Engine.Result afterResult, String fen) {
+        float afterScore = afterResult.score;
         if (Float.isNaN(afterScore) || Float.isInfinite(afterScore)) return null;
         float before = move.whiteMoved ? move.beforeScore : -move.beforeScore;
         float after = move.whiteMoved ? afterScore : -afterScore;
         float loss = Math.max(0f, before - after);
+        if (loss <= 0.12f && isBrilliantSacrifice(move, afterResult, fen)) return "BRILLIANT";
         if (loss <= 0.12f && hasOnlyGoodMove(move)) return "GREAT";
         if (loss <= 0.12f) return "BEST";
         if (loss <= 0.35f) return "GOOD";
         if (loss <= 0.75f) return "INACCURACY";
         if (loss <= 1.5f) return "MISTAKE";
         return "BLUNDER";
+    }
+
+    private static boolean isBrilliantSacrifice(MoveToRate move, Engine.Result afterResult, String fen) {
+        if (afterResult.pv.isEmpty()) return false;
+        String reply = afterResult.pv.get(0);
+        if (reply.length() < 4 || reply.charAt(2) < 'a' || reply.charAt(2) > 'h'
+            || reply.charAt(3) < '1' || reply.charAt(3) > '8') return false;
+        int replyTo = reply.charAt(2) - 'a' + 8 * (reply.charAt(3) - '1');
+        if (replyTo != move.to) return false;
+        char[] board = boardFromFen(fen);
+        if (board == null || !isPieceOfColor(board[move.to], move.whiteMoved)) return false;
+        char piece = Character.toLowerCase(board[move.to]);
+        return piece == 'q' || piece == 'r' || piece == 'b' || piece == 'n';
     }
 
     private static boolean hasOnlyGoodMove(MoveToRate move) {
@@ -422,7 +538,7 @@ public final class Analysis {
 
     private static void resetMoveTracking() {
         lastEvaluatedPosition = null;
-        lastUserMoveRating = null;
+        lastRatedMove = null;
     }
 
     /** The position as a FEN with all six fields, or null. */
