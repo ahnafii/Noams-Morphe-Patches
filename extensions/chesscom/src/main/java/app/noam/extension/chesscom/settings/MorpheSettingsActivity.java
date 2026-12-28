@@ -2,6 +2,7 @@ package app.noam.extension.chesscom.settings;
 
 import android.animation.ValueAnimator;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
@@ -464,6 +465,25 @@ public final class MorpheSettingsActivity extends Activity {
         show.addView(divider(16));
         show.addView(switchRow("Eval bar", "Who's better, and by how much, on the board's left edge.", Analysis.bar(),
             Analysis::setBar));
+        show.addView(divider(16));
+        show.addView(switchRow("Stockfish in live games",
+            "Turn on before an agreed game; it stays on until disabled. The board shows an ENGINE ASSIST ON badge.",
+            Analysis.liveGames(), checked -> {
+                if (!checked) {
+                    Analysis.setLiveGames(false);
+                    render();
+                    return;
+                }
+                new AlertDialog.Builder(this)
+                    .setTitle("Enable live-game Stockfish?")
+                    .setMessage("This applies to all supported live games until you turn it off. Continue only if everyone playing agrees that Stockfish arrows are enabled.")
+                    .setNegativeButton(android.R.string.cancel, (dialog, which) -> render())
+                    .setPositiveButton("Enable", (dialog, which) -> {
+                        Analysis.setLiveGames(true);
+                        render();
+                    })
+                    .show();
+            }));
 
         list.addView(header("Lines"));
         list.addView(segments(new String[]{"1", "2", "3"}, Analysis.lines() - 1, index -> Analysis.setLines(index + 1)),
@@ -477,8 +497,9 @@ public final class MorpheSettingsActivity extends Activity {
         list.addView(caption("Stockfish draws its arrows on finished games, the analysis boards, the game "
             + "explorer and Game Review; in a review by Lichess, on the moves Lichess didn't mark. Its eval "
             + "bar only shows where chess.com has none, so Game Review and the analysis board keep chess.com's "
-            + "own. It never shows while a game is being played or in puzzles. Deeper searches take longer and "
-            + "use more battery."));
+            + "own. Live-game arrows are off by default and visibly marked when enabled; use them only with "
+            + "everyone's agreement, then switch them off. They don't appear in puzzles. Deeper searches take "
+            + "longer and use more battery."));
     }
 
     private void renderGameReview() {
