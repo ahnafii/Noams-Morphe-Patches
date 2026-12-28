@@ -82,9 +82,43 @@ public final class Analysis {
     private static volatile String wanted;
     private static WeakReference<View> wantedScreen = new WeakReference<>(null);
     private static volatile boolean searching;
+    private static volatile EvaluatedPosition lastEvaluatedPosition;
+    private static volatile String lastUserMoveRating;
     private static boolean failed;
     private static Method fenGetter;
     private static volatile String lastDebugStatus = "No Stockfish board callback recorded yet.";
+
+    private static final class EvaluatedPosition {
+        final String fen;
+        final String screenName;
+        final WeakReference<View> screen;
+        final float score;
+        final float[] lineScores;
+        final int candidateCount;
+
+        EvaluatedPosition(String fen, String screenName, View screen, Engine.Result result) {
+            this.fen = fen;
+            this.screenName = screenName;
+            this.screen = new WeakReference<>(screen);
+            this.score = result.score;
+            this.lineScores = result.lineScores.clone();
+            this.candidateCount = result.moves.size();
+        }
+    }
+
+    private static final class MoveToRate {
+        final float beforeScore;
+        final float[] lineScores;
+        final int candidateCount;
+        final boolean whiteMoved;
+
+        MoveToRate(EvaluatedPosition before, boolean whiteMoved) {
+            this.beforeScore = before.score;
+            this.lineScores = before.lineScores;
+            this.candidateCount = before.candidateCount;
+            this.whiteMoved = whiteMoved;
+        }
+    }
 
     private Analysis() {}
 
@@ -139,15 +173,18 @@ public final class Analysis {
         debug("Board hook on " + name + " (" + screenType + ", host " + activityName + ").");
         if (liveGame && !liveGames()) {
             wanted = null;
+            resetMoveTracking();
             if (searching) ENGINE.stopSearch();
             MAIN.post(() -> Arrows.clearEngine(activity.getWindow().getDecorView()));
             debug("Ignored live game: enable Stockfish in live games for an agreed game.");
             return;
         }
         if (!withBar && !botGame && !liveGame && !arrowScreen) {
+            resetMoveTracking();
             debug("Ignored unsupported screen hosted by " + activityName + "; visible screens: " + screens + ".");
             return;
         }
+        if (!botGame && !liveGame) resetMoveTracking();
         String fen = fen(position);
         if (fen == null) return;
         View decor = activity.getWindow().getDecorView();
@@ -155,12 +192,21 @@ public final class Analysis {
         // marked; Stockfish looks at the other positions live.
         if (name.equals(REVIEW_SCREEN) && GameReview.lichessReview() && GameReview.lichessArrow(fen)) {
             wanted = null;
+            resetMoveTracking();
             if (searching) ENGINE.stopSearch();
             MAIN.post(() -> Arrows.clearEngine(decor));
             debug("Skipped this position because Lichess already supplied its move.");
             return;
         }
         if (fen.equals(wanted) && wantedScreen.get() == decor) return;
+        final String analysisScreenName = name;
+        EvaluatedPosition previous = lastEvaluatedPosition;
+        if (previous != null && (!analysisScreenName.equals(previous.screenName) || previous.screen.get() != decor
+            || isNewGame(previous.fen, fen))) {
+            resetMoveTracking();
+            previous = null;
+        }
+        MoveToRate moveToRate = botGame || liveGame ? moveToRate(previous, fen, analysisScreenName, decor) : null;
         WeakReference<View> screen = new WeakReference<>(decor);
         wanted = fen;
         wantedScreen = screen;
@@ -176,7 +222,7 @@ public final class Analysis {
                 }
             }
         });
-        WORKER.execute(() -> analyze(fen, screen, showBar, disclose));
+        WORKER.execute(() -> analyze(fen, screen, analysisScreenName, showBar, disclose, moveToRate));
     }
 
     private static boolean isBotGame(String activityName) {
@@ -223,7 +269,9 @@ public final class Analysis {
             || activityName.startsWith("com.chess.features.gameplayv6.ui.");
     }
 
-    private static void analyze(String fen, WeakReference<View> screen, boolean withBar, boolean disclose) {
+    private static void analyze(
+        String fen, WeakReference<View> screen, String screenName, boolean withBar, boolean disclose, MoveToRate moveToRate
+    ) {
         if (!fen.equals(wanted)) return;
         Context context = Utils.context();
         if (context == null) {
@@ -246,57 +294,135 @@ public final class Analysis {
         searching = true;
         Engine.Result result;
         try {
-            result = ENGINE.analyze(fen, depth(), lines(), partial -> publish(fen, partial, screen, withBar, disclose));
+            result = ENGINE.analyze(fen, depth(), lines(),
+                partial -> publish(fen, screenName, partial, screen, withBar, disclose, moveToRate, false));
         } finally {
             searching = false;
         }
         if (!result.valid()) {
             debug("Stockfish returned no valid move. Check Morphe logs for engine errors.");
         }
-        publish(fen, result, screen, withBar, disclose);
+        publish(fen, screenName, result, screen, withBar, disclose, moveToRate, true);
         MAIN.removeCallbacks(IDLE);
         MAIN.postDelayed(IDLE, IDLE_MS);
     }
 
     private static void publish(
         String fen,
+        String screenName,
         Engine.Result result,
         WeakReference<View> screen,
         boolean withBar,
-        boolean disclose
+        boolean disclose,
+        MoveToRate moveToRate,
+        boolean finalResult
     ) {
         if (!fen.equals(wanted)) return;
         if (!result.valid()) {
             debug("No valid Stockfish result was available to display.");
             return;
         }
-        int[][] moves = arrows() ? squares(result.moves) : new int[0][];
+        int[][] moves = arrows() ? predictionMoves(result) : new int[0][];
         float score = withBar && bar() ? result.score : Float.NaN;
+        if (finalResult && fen.equals(wanted)) {
+            if (moveToRate != null) {
+                String rating = rateMove(moveToRate, result.score);
+                if (rating != null) lastUserMoveRating = "YOUR " + rating;
+            }
+            View view = screen.get();
+            if (view != null) lastEvaluatedPosition = new EvaluatedPosition(fen, screenName, view, result);
+        }
+        String moveRating = arrows() ? lastUserMoveRating : null;
         MAIN.post(() -> {
             View view = screen.get();
             if (view == null) {
                 debug("Stockfish finished, but the board view was no longer available.");
             } else if (!fen.equals(wanted)) {
                 debug("Discarded a Stockfish result for an older board position.");
-            } else if (Arrows.showEngine(view, moves, score, result.mate, result.over, disclose)) {
-                debug("Displayed " + moves.length + " Stockfish arrow(s) at depth " + result.depth + ".");
+            } else if (Arrows.showEngine(view, moves, score, result.mate, result.over, disclose, moveRating)) {
+                debug("Displayed " + moves.length + " principal-variation arrow(s) at depth " + result.depth + ".");
             } else {
                 debug("Stockfish found " + moves.length + " move(s), but no board overlay was attached. Check that Arrows in games was selected.");
             }
         });
     }
 
-    /** UCI moves ("e2e4", "e7e8q") as from and to squares (a1 = 0). */
-    private static int[][] squares(List<String> moves) {
-        int[][] squares = new int[moves.size()][];
-        for (int i = 0; i < squares.length; i++) {
-            String move = moves.get(i);
-            squares[i] = new int[]{
+    /** The best move and its predicted reply from Stockfish's principal variation. */
+    private static int[][] predictionMoves(Engine.Result result) {
+        List<String> pv = result.pv.isEmpty()
+            ? (result.moves.isEmpty() ? Collections.emptyList() : Collections.singletonList(result.moves.get(0)))
+            : result.pv;
+        int[][] moves = new int[Math.min(2, pv.size())][];
+        int count = 0;
+        for (int i = 0; i < moves.length; i++) {
+            String move = pv.get(i);
+            if (move.length() < 4 || move.charAt(0) < 'a' || move.charAt(0) > 'h'
+                || move.charAt(1) < '1' || move.charAt(1) > '8'
+                || move.charAt(2) < 'a' || move.charAt(2) > 'h'
+                || move.charAt(3) < '1' || move.charAt(3) > '8') break;
+            moves[count++] = new int[]{
                 move.charAt(0) - 'a' + 8 * (move.charAt(1) - '1'),
                 move.charAt(2) - 'a' + 8 * (move.charAt(3) - '1'),
             };
         }
-        return squares;
+        return count == moves.length ? moves : Arrays.copyOf(moves, count);
+    }
+
+    private static MoveToRate moveToRate(EvaluatedPosition previous, String fen, String screenName, View screen) {
+        if (previous == null || !previous.screenName.equals(screenName) || previous.screen.get() != screen
+            || !previous.fen.equals(wanted) || !isSinglePly(previous.fen, fen)) return null;
+        String[] fields = previous.fen.split(" +");
+        boolean whiteMoved = "w".equals(fields[1]);
+        Boolean playerWhite = Arrows.playerIsWhite(screen);
+        if (playerWhite == null || playerWhite != whiteMoved) return null;
+        return new MoveToRate(previous, whiteMoved);
+    }
+
+    private static boolean isSinglePly(String before, String after) {
+        String[] first = before.split(" +"), second = after.split(" +");
+        if (first.length != 6 || second.length != 6 || first[0].equals(second[0])) return false;
+        try {
+            int oldFullmove = Integer.parseInt(first[5]), newFullmove = Integer.parseInt(second[5]);
+            return "w".equals(first[1])
+                ? "b".equals(second[1]) && newFullmove == oldFullmove
+                : "b".equals(first[1]) && "w".equals(second[1]) && newFullmove == oldFullmove + 1;
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
+    }
+
+    private static boolean isNewGame(String before, String after) {
+        String[] first = before.split(" +"), second = after.split(" +");
+        if (first.length != 6 || second.length != 6) return false;
+        try {
+            return Integer.parseInt(first[5]) > 1 && Integer.parseInt(second[5]) == 1;
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
+    }
+
+    private static String rateMove(MoveToRate move, float afterScore) {
+        if (Float.isNaN(afterScore) || Float.isInfinite(afterScore)) return null;
+        float before = move.whiteMoved ? move.beforeScore : -move.beforeScore;
+        float after = move.whiteMoved ? afterScore : -afterScore;
+        float loss = Math.max(0f, before - after);
+        if (loss <= 0.12f && hasOnlyGoodMove(move)) return "GREAT";
+        if (loss <= 0.12f) return "BEST";
+        if (loss <= 0.35f) return "GOOD";
+        if (loss <= 0.75f) return "INACCURACY";
+        if (loss <= 1.5f) return "MISTAKE";
+        return "BLUNDER";
+    }
+
+    private static boolean hasOnlyGoodMove(MoveToRate move) {
+        if (move.candidateCount < 2 || move.lineScores.length < 2) return false;
+        float sign = move.whiteMoved ? 1f : -1f;
+        return sign * (move.lineScores[0] - move.lineScores[1]) >= 1f;
+    }
+
+    private static void resetMoveTracking() {
+        lastEvaluatedPosition = null;
+        lastUserMoveRating = null;
     }
 
     /** The position as a FEN with all six fields, or null. */

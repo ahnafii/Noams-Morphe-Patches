@@ -1,3 +1,10 @@
+# [1.9.6](https://github.com/ahnafii/Noams-Morphe-Patches/compare/v1.9.5...v1.9.6) (2026-12-28)
+
+### Features
+
+* **Chess.com:** show Stockfish's best move and predicted reply, plus approximate quality labels for your moves
+* **Chess.com:** give hand-drawn arrows a subtle glow and smooth pop/fade animations
+
 # [1.9.5](https://github.com/ahnafii/Noams-Morphe-Patches/compare/v1.9.4...v1.9.5) (2026-12-28)
 
 ### Bug Fixes

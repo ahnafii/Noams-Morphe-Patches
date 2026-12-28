@@ -1,5 +1,8 @@
 package app.noam.extension.chesscom.arrows;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -7,7 +10,11 @@ import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.AccelerateInterpolator;
+import android.view.animation.OvershootInterpolator;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 import app.noam.extension.chesscom.board.Board;
@@ -25,11 +32,27 @@ final class MarksLayer extends View {
     /** Stockfish's lines, best first: blue, fading for the weaker ones. */
     private static final int[] ENGINE_COLORS = {0xCC1D6FD6, 0x801D6FD6, 0x501D6FD6};
 
+    private static final class ManualArrow {
+        final int from;
+        final int to;
+        float progress;
+        int generation;
+        ValueAnimator animator;
+        boolean removing;
+
+        ManualArrow(int from, int to) {
+            this.from = from;
+            this.to = to;
+        }
+    }
+
     private final ViewGroup pieceView;
     private final View board;
     private final Arrows.Marks marks;
     private final boolean arrows;
+    private final List<ManualArrow> manualArrows = new ArrayList<>();
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
     private final Paint frame = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint bar = new Paint();
@@ -46,11 +69,82 @@ final class MarksLayer extends View {
         setWillNotDraw(false);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         paint.setStyle(Paint.Style.FILL);
+        glow.setStyle(Paint.Style.STROKE);
+        glow.setStrokeJoin(Paint.Join.ROUND);
+        glow.setStrokeCap(Paint.Cap.ROUND);
         frame.setStyle(Paint.Style.STROKE);
         frame.setColor(Arrows.ARROW_COLOR);
         pill.setColor(0xCC1E1D1B);
         label.setColor(0xFFFFFFFF);
         label.setTypeface(Typeface.DEFAULT_BOLD);
+    }
+
+    boolean isArrowLayer() {
+        return arrows;
+    }
+
+    View board() {
+        return board;
+    }
+
+    void syncManualArrows(List<int[]> current) {
+        if (!arrows) return;
+        for (int[] arrow : current) {
+            ManualArrow mark = findManualArrow(arrow[0], arrow[1]);
+            if (mark == null) {
+                mark = new ManualArrow(arrow[0], arrow[1]);
+                manualArrows.add(mark);
+                animate(mark, 1f);
+            } else if (mark.removing) {
+                mark.removing = false;
+                animate(mark, 1f);
+            }
+        }
+        for (ManualArrow mark : new ArrayList<>(manualArrows)) {
+            if (!contains(current, mark.from, mark.to) && !mark.removing) {
+                mark.removing = true;
+                animate(mark, 0f);
+            }
+        }
+    }
+
+    private ManualArrow findManualArrow(int from, int to) {
+        for (ManualArrow arrow : manualArrows) {
+            if (arrow.from == from && arrow.to == to) return arrow;
+        }
+        return null;
+    }
+
+    private static boolean contains(List<int[]> arrows, int from, int to) {
+        for (int[] arrow : arrows) {
+            if (arrow[0] == from && arrow[1] == to) return true;
+        }
+        return false;
+    }
+
+    private void animate(ManualArrow mark, float target) {
+        int generation = ++mark.generation;
+        if (mark.animator != null) mark.animator.cancel();
+        ValueAnimator animator = ValueAnimator.ofFloat(mark.progress, target);
+        animator.setDuration(target > mark.progress ? 220 : 160);
+        animator.setInterpolator(target > mark.progress
+            ? new OvershootInterpolator(1.15f) : new AccelerateInterpolator(1.4f));
+        animator.addUpdateListener(value -> {
+            mark.progress = (float) value.getAnimatedValue();
+            invalidate();
+        });
+        animator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (generation != mark.generation) return;
+                mark.animator = null;
+                mark.progress = target;
+                if (target == 0f) manualArrows.remove(mark);
+                invalidate();
+            }
+        });
+        mark.animator = animator;
+        animator.start();
     }
 
     @Override
@@ -72,9 +166,11 @@ final class MarksLayer extends View {
             drawArrow(canvas, engine[i][0], engine[i][1], size, flip);
         }
         if (!Float.isNaN(marks.engineScore)) drawEval(canvas, size, flip);
-        paint.setColor(Arrows.ARROW_COLOR);
-        for (int[] arrow : marks.arrows) drawArrow(canvas, arrow[0], arrow[1], size, flip);
+        for (ManualArrow arrow : manualArrows) {
+            drawArrow(canvas, arrow.from, arrow.to, size, flip, arrow.progress, true);
+        }
         if (marks.engineDisclosure) drawEngineDisclosure(canvas, size);
+        if (marks.engineMoveRating != null) drawMoveRating(canvas, size);
         if (marks.drawing) {
             // Drawing mode: an orange frame round the board says pieces won't move.
             float width = size * 0.06f;
@@ -82,7 +178,7 @@ final class MarksLayer extends View {
             canvas.drawRect(width / 2, width / 2, size * 8 - width / 2, size * 8 - width / 2, frame);
         }
         if (marks.drawing && marks.start != Board.NONE && marks.current != Board.NONE && marks.current != marks.start) {
-            drawArrow(canvas, marks.start, marks.current, size, flip);
+            drawArrow(canvas, marks.start, marks.current, size, flip, 1f, true);
         }
     }
 
@@ -94,6 +190,17 @@ final class MarksLayer extends View {
         rect.set(right - width, top, right, top + label.getTextSize() + 1.4f * pad);
         canvas.drawRoundRect(rect, rect.height() / 2, rect.height() / 2, pill);
         canvas.drawText(text, rect.left + pad, top + 0.7f * pad - label.ascent(), label);
+    }
+
+    private void drawMoveRating(Canvas canvas, float size) {
+        label.setTextSize(size * 0.15f);
+        String text = marks.engineMoveRating;
+        float pad = size * 0.08f, top = size * 0.08f;
+        float width = label.measureText(text) + 2 * pad;
+        float left = (size * 8 - width) / 2;
+        rect.set(left, top, left + width, top + label.getTextSize() + 1.4f * pad);
+        canvas.drawRoundRect(rect, rect.height() / 2, rect.height() / 2, pill);
+        canvas.drawText(text, left + pad, top + 0.7f * pad - label.ascent(), label);
     }
 
     /** A bar on the board's left edge, White's share growing from White's side, and the score. */
@@ -133,6 +240,10 @@ final class MarksLayer extends View {
     }
 
     private void drawArrow(Canvas canvas, int from, int to, float size, boolean flip) {
+        drawArrow(canvas, from, to, size, flip, 1f, false);
+    }
+
+    private void drawArrow(Canvas canvas, int from, int to, float size, boolean flip, float progress, boolean manual) {
         float fromX = Board.left(from, flip, size) + size / 2, fromY = Board.top(from, flip, size) + size / 2;
         float toX = Board.left(to, flip, size) + size / 2, toY = Board.top(to, flip, size) + size / 2;
         float dx = toX - fromX, dy = toY - fromY;
@@ -172,6 +283,22 @@ final class MarksLayer extends View {
             else path.lineTo(x, y);
         }
         path.close();
+        int save = canvas.save();
+        if (manual) {
+            float alpha = Math.max(0f, Math.min(1f, progress));
+            float scale = 0.82f + 0.18f * progress;
+            canvas.scale(scale, scale, (fromX + toX) / 2, (fromY + toY) / 2);
+            glow.setColor(withAlpha(Arrows.ARROW_COLOR, alpha * 0.28f));
+            glow.setStrokeWidth(size * 0.085f);
+            canvas.drawPath(path, glow);
+            paint.setColor(withAlpha(Arrows.ARROW_COLOR, alpha));
+        }
         canvas.drawPath(path, paint);
+        canvas.restoreToCount(save);
+    }
+
+    private static int withAlpha(int color, float multiplier) {
+        int alpha = Math.round(((color >>> 24) & 0xff) * multiplier);
+        return (color & 0x00ffffff) | (alpha << 24);
     }
 }

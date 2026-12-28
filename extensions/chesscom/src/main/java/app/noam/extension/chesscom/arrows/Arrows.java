@@ -42,6 +42,7 @@ public final class Arrows {
         int engineMate;
         boolean engineOver;
         boolean engineDisclosure;
+        String engineMoveRating;
 
         boolean isEmpty() {
             return arrows.isEmpty() && squares.isEmpty();
@@ -66,7 +67,10 @@ public final class Arrows {
             for (Iterator<WeakReference<View>> iterator = layers.iterator(); iterator.hasNext(); ) {
                 View layer = iterator.next().get();
                 if (layer == null) iterator.remove();
-                else layer.invalidate();
+                else {
+                    if (layer instanceof MarksLayer) ((MarksLayer) layer).syncManualArrows(arrows);
+                    layer.invalidate();
+                }
             }
         }
     }
@@ -169,6 +173,12 @@ public final class Arrows {
 
     /** Stockfish's result for the position on the board of {@code screen}. */
     public static boolean showEngine(View screen, int[][] moves, float score, int mate, boolean over, boolean disclosure) {
+        return showEngine(screen, moves, score, mate, over, disclosure, null);
+    }
+
+    public static boolean showEngine(
+        View screen, int[][] moves, float score, int mate, boolean over, boolean disclosure, String moveRating
+    ) {
         Marks marks = marksNear(screen);
         if (marks == null) return false;
         marks.engineMoves = moves;
@@ -176,17 +186,33 @@ public final class Arrows {
         marks.engineMate = mate;
         marks.engineOver = over;
         marks.engineDisclosure = disclosure;
+        marks.engineMoveRating = moveRating;
         marks.invalidate();
         return true;
     }
 
     public static void clearEngine(View screen) {
         Marks marks = marksNear(screen);
-        if (marks == null || (marks.engineMoves.length == 0 && Float.isNaN(marks.engineScore) && !marks.engineDisclosure)) return;
+        if (marks == null || (marks.engineMoves.length == 0 && Float.isNaN(marks.engineScore)
+            && !marks.engineDisclosure && marks.engineMoveRating == null)) return;
         marks.engineMoves = new int[0][];
         marks.engineScore = Float.NaN;
         marks.engineDisclosure = false;
+        marks.engineMoveRating = null;
         marks.invalidate();
+    }
+
+    /** Whether the player sits at White's end of the board, or null until a board layer is attached. */
+    public static Boolean playerIsWhite(View screen) {
+        Marks marks = marksNear(screen);
+        if (marks == null) return null;
+        for (WeakReference<View> reference : marks.layers) {
+            View layer = reference.get();
+            if (layer instanceof MarksLayer && ((MarksLayer) layer).isArrowLayer()) {
+                return !BoardViews.flip(((MarksLayer) layer).board());
+            }
+        }
+        return null;
     }
 
     static void register(ArrowsButton button) {

@@ -485,9 +485,10 @@ public final class MorpheSettingsActivity extends Activity {
                     .show();
             }));
 
-        list.addView(header("Lines"));
+        list.addView(header("Candidate lines"));
         list.addView(segments(new String[]{"1", "2", "3"}, Analysis.lines() - 1, index -> Analysis.setLines(index + 1)),
             cardParams());
+        list.addView(caption("Only Stockfish's best move and its predicted reply are shown."));
 
         list.addView(header("Depth"));
         String[] depths = new String[Analysis.DEPTHS.length];
