@@ -57,16 +57,20 @@ public final class Engine {
         public final boolean over;
         /** The best line's full principal variation, in UCI, starting with its first move. */
         public final List<String> pv;
+        /** Every requested line's principal variation, in UCI, best first. */
+        public final List<List<String>> variations;
         /** Every requested line's score in pawns from White's side, in line order. */
         public final float[] lineScores;
 
-        Result(List<String> moves, float score, int mate, int depth, boolean over, List<String> pv, float[] lineScores) {
+        Result(List<String> moves, float score, int mate, int depth, boolean over, List<String> pv,
+               List<List<String>> variations, float[] lineScores) {
             this.moves = moves;
             this.score = score;
             this.mate = mate;
             this.depth = depth;
             this.over = over;
             this.pv = pv;
+            this.variations = variations;
             this.lineScores = lineScores;
         }
 
@@ -310,11 +314,16 @@ public final class Engine {
         boolean finished = over && list.isEmpty();
         List<String> pv = pvs.length > 0 && pvs[0] != null ? pvs[0]
             : list.isEmpty() ? new ArrayList<>() : new ArrayList<>(Collections.singletonList(list.get(0)));
-        return new Result(list, scores[0], mate, depth, finished, pv, scores.clone());
+        List<List<String>> variations = new ArrayList<>(pvs.length);
+        for (List<String> line : pvs) {
+            variations.add(line == null ? Collections.emptyList() : new ArrayList<>(line));
+        }
+        return new Result(list, scores[0], mate, depth, finished, pv, variations, scores.clone());
     }
 
     private static Result empty() {
-        return new Result(new ArrayList<>(), 0f, 0, 0, false, new ArrayList<>(), new float[0]);
+        return new Result(new ArrayList<>(), 0f, 0, 0, false, new ArrayList<>(),
+            Collections.emptyList(), new float[0]);
     }
 
     /** The transposition table, sized from the phone's memory. */

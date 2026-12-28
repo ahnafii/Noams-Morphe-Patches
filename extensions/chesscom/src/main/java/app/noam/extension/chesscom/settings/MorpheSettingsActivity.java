@@ -231,6 +231,16 @@ public final class MorpheSettingsActivity extends Activity {
         else if (Features.PAGE_GAME_REVIEW.equals(page)) renderGameReview();
         else if (Features.PAGE_WELCOME.equals(page)) renderWelcome();
         else renderMain();
+        list.animate().cancel();
+        if (Features.reducedMotion()) {
+            list.setAlpha(1f);
+            list.setTranslationY(0f);
+        } else {
+            list.setAlpha(0f);
+            list.setTranslationY(dp(8));
+            list.animate().alpha(1f).translationY(0f).setDuration(220)
+                .setInterpolator(new AccelerateDecelerateInterpolator()).start();
+        }
     }
 
     private void open(String target) {
@@ -276,6 +286,14 @@ public final class MorpheSettingsActivity extends Activity {
                 group.addView(featureRow(feature));
             }
         }
+        list.addView(header("Motion"));
+        LinearLayout motion = card();
+        list.addView(motion, cardParams());
+        motion.addView(switchRow("Reduced motion", "Turn off the new movement and transition effects.",
+            Features.reducedMotion(), checked -> {
+                Features.setReducedMotion(checked);
+                render();
+            }));
         list.addView(caption("Only the features selected when the app was patched are listed."));
     }
 
@@ -615,6 +633,8 @@ public final class MorpheSettingsActivity extends Activity {
         LichessPuzzles.Counts counts = LichessPuzzles.counts(this::render);
         String missed = LichessPuzzles.themeTitle(LichessPuzzles.MISSED)
             + (counts == null ? "" : String.format(Locale.ROOT, " (%,d)", counts.missed));
+        String mistakes = LichessPuzzles.themeTitle(LichessPuzzles.MISTAKES)
+            + " (" + LichessPuzzles.mistakeCount() + ")";
         int best = LichessPuzzles.streakBest();
         String streak = LichessPuzzles.themeTitle(LichessPuzzles.STREAK) + (best == 0 ? "" : " (best " + best + ")");
         list.addView(header("Recommended"));
@@ -622,6 +642,7 @@ public final class MorpheSettingsActivity extends Activity {
             pill(LichessPuzzles.themeTitle(LichessPuzzles.MIX), chosen.equals(LichessPuzzles.MIX),
                 () -> setPuzzleTheme(LichessPuzzles.MIX)),
             pill(missed, chosen.equals(LichessPuzzles.MISSED), () -> setPuzzleTheme(LichessPuzzles.MISSED)),
+            pill(mistakes, chosen.equals(LichessPuzzles.MISTAKES), () -> setPuzzleTheme(LichessPuzzles.MISTAKES)),
             pill(streak, chosen.equals(LichessPuzzles.STREAK), () -> setPuzzleTheme(LichessPuzzles.STREAK)),
             pill(LichessPuzzles.themeTitle(LichessPuzzles.WEAK_SPOTS), chosen.equals(LichessPuzzles.WEAK_SPOTS),
                 () -> setPuzzleTheme(LichessPuzzles.WEAK_SPOTS)))),

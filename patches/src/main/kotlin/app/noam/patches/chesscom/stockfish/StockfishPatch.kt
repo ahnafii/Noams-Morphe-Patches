@@ -4,6 +4,7 @@ import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.bytecodePatch
 import app.morphe.patcher.patch.resourcePatch
+import app.noam.patches.chesscom.arrows.arrowsPatch
 import app.noam.patches.chesscom.misc.settings.settingsPatch
 import app.noam.patches.chesscom.shared.Constants
 import app.noam.patches.chesscom.shared.markFeaturePatched
@@ -581,7 +582,7 @@ val stockfishPatch = bytecodePatch(
 ) {
     compatibleWith(Constants.COMPATIBILITY)
 
-    dependsOn(settingsPatch, stockfishResourcePatch)
+    dependsOn(settingsPatch, stockfishResourcePatch, arrowsPatch)
 
     execute {
         markFeaturePatched("stockfishPatched")

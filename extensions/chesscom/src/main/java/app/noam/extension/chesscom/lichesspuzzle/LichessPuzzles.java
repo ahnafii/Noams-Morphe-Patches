@@ -51,7 +51,8 @@ public final class LichessPuzzles {
      * wrong, a streak, where every puzzle is harder than the last until one is answered wrong, or the
      * themes solved least often.
      */
-    public static final String MIX = "", MISSED = "missed", STREAK = "streak", WEAK_SPOTS = "weak";
+    public static final String MIX = "", MISSED = "missed", STREAK = "streak", WEAK_SPOTS = "weak",
+        MISTAKES = "morphe_mistakes";
     /** Lichess shows a rating as provisional (with a ?) while its deviation is above this. */
     private static final double PROVISIONAL = 110;
 
@@ -436,8 +437,11 @@ public final class LichessPuzzles {
     private static List<PuzzleStore.Puzzle> next(PuzzleStore store, int count) {
         String theme = theme();
         if (!theme.equals(MIX) && !themeOver) {
-            List<PuzzleStore.Puzzle> puzzles = theme.equals(MISSED) ? store.takeMissed(count)
-                : store.take(puzzleRating(), 100, count, theme.equals(WEAK_SPOTS) ? weakSpots(store) : Themes.bits(theme));
+            List<PuzzleStore.Puzzle> puzzles;
+            if (theme.equals(MISSED)) puzzles = store.takeMissed(count);
+            else if (theme.equals(MISTAKES)) puzzles = store.takeMistakes(count);
+            else puzzles = store.take(puzzleRating(), 100, count,
+                theme.equals(WEAK_SPOTS) ? weakSpots(store) : Themes.bits(theme));
             if (!puzzles.isEmpty()) return puzzles;
             themeOver = true;
             if (store.any()) {
@@ -491,7 +495,8 @@ public final class LichessPuzzles {
                 if (movetext == null) continue;
                 // The FEN is before the opponent's first move, as in chess.com's puzzles.
                 boolean whiteMovesFirst = puzzle.fen.contains(" w ");
-                Object player = enumValue(colorClass, whiteMovesFirst ? "BLACK" : "WHITE");
+                boolean solvingWhite = puzzle.mistake ? whiteMovesFirst : !whiteMovesFirst;
+                Object player = enumValue(colorClass, solvingWhite ? "WHITE" : "BLACK");
                 int moves = puzzle.moves.trim().split(" +").length;
                 Object problem = problemConstructor.newInstance(ID_BASE + puzzle.number, puzzle.fen, movetext, 0, 0,
                     puzzle.rating, 0, false, player, moves / 2, false, Collections.emptyList());
@@ -587,14 +592,31 @@ public final class LichessPuzzles {
     public static void setTheme(String theme) {
         SharedPreferences preferences = Features.preferences();
         if (preferences != null) preferences.edit().putString(THEME, theme).apply();
+        themeOver = false;
     }
 
     public static String themeTitle(String theme) {
         if (theme.equals(MISSED)) return "Puzzles you missed";
         if (theme.equals(STREAK)) return "Streak";
         if (theme.equals(WEAK_SPOTS)) return "Weak spots";
+        if (theme.equals(MISTAKES)) return "Mistakes to revisit";
         String title = Themes.title(theme);
         return title == null ? "Healthy mix" : title;
+    }
+
+    public static int mistakeCount() {
+        Context context = Utils.context();
+        return context == null ? 0 : PuzzleStore.get(context).mistakeCount();
+    }
+
+    /** Saves an engine line as an on-device practice puzzle, without sending it to either service. */
+    public static boolean saveMistakePuzzle(String fen, List<String> solution) {
+        if (!Features.lichessPuzzlesPatched() || fen == null || solution == null || solution.isEmpty()) return false;
+        Context context = Utils.context();
+        if (context == null) return false;
+        String moves = String.join(" ", solution);
+        if (San.movetext(fen, moves) == null) return false;
+        return PuzzleStore.get(context).saveMistake(fen, moves, puzzleRating());
     }
 
     /** Lichess's themes in its groups: the group's title, then each theme and its title. */

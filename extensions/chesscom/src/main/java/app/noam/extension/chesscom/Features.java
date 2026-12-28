@@ -21,6 +21,7 @@ public final class Features {
     public static final String NO_ADS = "no_ads";
     public static final String NO_RATING_PROMPTS = "no_rating_prompts";
     public static final String STOCKFISH = "stockfish";
+    private static final String REDUCED_MOTION = "reduced_motion";
     public static final String LICHESS_PUZZLES = "lichess_puzzles";
     public static final String NEXT_PUZZLE = "next_puzzle";
     public static final String BOT_UNLOCK = "bot_unlock";
@@ -191,6 +192,16 @@ public final class Features {
     public static void setEnabled(String id, boolean enabled) {
         SharedPreferences preferences = preferences();
         if (preferences != null) preferences.edit().putBoolean(id, enabled).apply();
+    }
+
+    public static boolean reducedMotion() {
+        SharedPreferences preferences = preferences();
+        return preferences != null && preferences.getBoolean(REDUCED_MOTION, false);
+    }
+
+    public static void setReducedMotion(boolean reduced) {
+        SharedPreferences preferences = preferences();
+        if (preferences != null) preferences.edit().putBoolean(REDUCED_MOTION, reduced).apply();
     }
 
     private static SharedPreferences preferences;

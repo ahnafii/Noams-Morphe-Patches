@@ -42,6 +42,7 @@ public final class Arrows {
         int engineMate;
         boolean engineOver;
         boolean engineDisclosure;
+        int engineRank = 1;
         boolean playerToMove = true;
         int[] ratedMove;
         String moveCategory;
@@ -72,7 +73,11 @@ public final class Arrows {
                 View layer = iterator.next().get();
                 if (layer == null) iterator.remove();
                 else {
-                    if (layer instanceof MarksLayer) ((MarksLayer) layer).syncManualArrows(arrows);
+                    if (layer instanceof MarksLayer) {
+                        MarksLayer marksLayer = (MarksLayer) layer;
+                        marksLayer.syncManualArrows(arrows);
+                        marksLayer.syncEngineMoves(engineMoves);
+                    }
                     layer.invalidate();
                 }
             }
@@ -198,6 +203,21 @@ public final class Arrows {
         int[] ratedMove,
         String moveCategory
     ) {
+        return showEngine(screen, moves, score, mate, over, disclosure, playerToMove, ratedMove, moveCategory, 1);
+    }
+
+    public static boolean showEngine(
+        View screen,
+        int[][] moves,
+        float score,
+        int mate,
+        boolean over,
+        boolean disclosure,
+        boolean playerToMove,
+        int[] ratedMove,
+        String moveCategory,
+        int engineRank
+    ) {
         Marks marks = marksNear(screen);
         if (marks == null) return false;
         marks.engineMoves = moves;
@@ -205,6 +225,7 @@ public final class Arrows {
         marks.engineMate = mate;
         marks.engineOver = over;
         marks.engineDisclosure = disclosure;
+        marks.engineRank = Math.max(1, engineRank);
         marks.playerToMove = playerToMove;
         marks.ratedMove = ratedMove;
         marks.moveCategory = moveCategory;
@@ -219,6 +240,7 @@ public final class Arrows {
         marks.engineMoves = new int[0][];
         marks.engineScore = Float.NaN;
         marks.engineDisclosure = false;
+        marks.engineRank = 1;
         marks.ratedMove = null;
         marks.moveCategory = null;
         marks.invalidate();

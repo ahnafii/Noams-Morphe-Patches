@@ -9,6 +9,8 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 
 import app.noam.extension.chesscom.Utils;
+import app.noam.extension.chesscom.stockfish.Analysis;
+import app.noam.extension.chesscom.stockfish.AnalysisControls;
 import app.noam.extension.chesscom.theme.Accent;
 import kotlin.jvm.functions.Function0;
 
@@ -32,11 +34,20 @@ public final class ArrowsBar {
         if (screen != null) Arrows.clear(screen);
         return null;
     };
+    private static final Function0<Object> STOCKFISH = AnalysisControls.onClick();
 
     private ArrowsBar() {}
 
     public static boolean show() {
+        return Arrows.enabled() || AnalysisControls.show();
+    }
+
+    public static boolean showArrows() {
         return Arrows.enabled();
+    }
+
+    public static boolean showStockfish() {
+        return Analysis.enabled() && AnalysisControls.show();
     }
 
     public static boolean needsState() {
@@ -129,6 +140,18 @@ public final class ArrowsBar {
 
     public static Function0<Object> onClear() {
         return CLEAR;
+    }
+
+    public static int stockfishIcon() {
+        return AnalysisControls.icon();
+    }
+
+    public static String stockfishLabel() {
+        return AnalysisControls.label();
+    }
+
+    public static Function0<Object> onStockfish() {
+        return STOCKFISH;
     }
 
     private static String string(String name, String fallback) {

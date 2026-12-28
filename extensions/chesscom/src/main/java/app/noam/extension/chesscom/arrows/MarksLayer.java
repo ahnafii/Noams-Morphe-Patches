@@ -12,6 +12,7 @@ import android.graphics.drawable.Drawable;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.AccelerateInterpolator;
+import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
 
 import java.util.ArrayList;
@@ -20,6 +21,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import app.noam.extension.chesscom.Features;
 import app.noam.extension.chesscom.board.Board;
 import app.noam.extension.chesscom.board.BoardViews;
 import app.noam.extension.chesscom.Utils;
@@ -66,6 +68,13 @@ final class MarksLayer extends View {
     private final Paint label = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
     private final Map<String, Drawable> classificationIcons = new HashMap<>();
+    private int[][] previousEngineMoves = new int[0][];
+    private int[][] displayedEngineMoves = new int[0][];
+    private float engineTransition = 1f;
+    private ValueAnimator engineAnimator;
+    private String moveBadgeKey;
+    private float moveBadgeScale = 1f;
+    private ValueAnimator moveBadgeAnimator;
     private float previewX = Float.NaN;
     private float previewY;
 
@@ -118,6 +127,41 @@ final class MarksLayer extends View {
         }
     }
 
+    void syncEngineMoves(int[][] current) {
+        if (!arrows || sameMoves(displayedEngineMoves, current)) return;
+        if (engineAnimator != null) engineAnimator.cancel();
+        previousEngineMoves = copyMoves(displayedEngineMoves);
+        displayedEngineMoves = copyMoves(current);
+        if (Features.reducedMotion()) {
+            engineTransition = 1f;
+            invalidate();
+            return;
+        }
+        engineTransition = 0f;
+        engineAnimator = ValueAnimator.ofFloat(0f, 1f);
+        engineAnimator.setDuration(260);
+        engineAnimator.setInterpolator(new DecelerateInterpolator(1.6f));
+        engineAnimator.addUpdateListener(value -> {
+            engineTransition = (float) value.getAnimatedValue();
+            invalidate();
+        });
+        engineAnimator.start();
+    }
+
+    private static boolean sameMoves(int[][] first, int[][] second) {
+        if (first.length != second.length) return false;
+        for (int i = 0; i < first.length; i++) {
+            if (first[i][0] != second[i][0] || first[i][1] != second[i][1]) return false;
+        }
+        return true;
+    }
+
+    private static int[][] copyMoves(int[][] moves) {
+        int[][] copy = new int[moves.length][];
+        for (int i = 0; i < moves.length; i++) copy[i] = moves[i].clone();
+        return copy;
+    }
+
     private ManualArrow findManualArrow(int from, int to) {
         for (ManualArrow arrow : manualArrows) {
             if (arrow.from == from && arrow.to == to) return arrow;
@@ -135,6 +179,13 @@ final class MarksLayer extends View {
     private void animate(ManualArrow mark, float target) {
         int generation = ++mark.generation;
         if (mark.animator != null) mark.animator.cancel();
+        if (Features.reducedMotion()) {
+            mark.progress = target;
+            mark.animator = null;
+            if (target == 0f) manualArrows.remove(mark);
+            invalidate();
+            return;
+        }
         ValueAnimator animator = ValueAnimator.ofFloat(mark.progress, target);
         animator.setDuration(target > mark.progress ? 220 : 160);
         animator.setInterpolator(target > mark.progress
@@ -158,6 +209,13 @@ final class MarksLayer extends View {
     }
 
     @Override
+    protected void onDetachedFromWindow() {
+        if (engineAnimator != null) engineAnimator.cancel();
+        if (moveBadgeAnimator != null) moveBadgeAnimator.cancel();
+        super.onDetachedFromWindow();
+    }
+
+    @Override
     protected void onDraw(Canvas canvas) {
         float size = BoardViews.squareSize(board, pieceView);
         if (size <= 0) return;
@@ -171,20 +229,18 @@ final class MarksLayer extends View {
             return;
         }
         int[][] engine = marks.engineMoves;
-        for (int i = engine.length - 1; i >= 0; i--) {
-            paint.setColor((i == 0) == marks.playerToMove ? PLAYER_ARROW_COLOR : OPPONENT_ARROW_COLOR);
-            drawArrow(canvas, engine[i][0], engine[i][1], size, flip);
-        }
+        drawEngineMoves(canvas, engine, size, flip, marks.playerToMove);
         if (!Float.isNaN(marks.engineScore)) drawEval(canvas, size, flip);
         if (!marks.playerToMove && marks.ratedMove != null && marks.moveCategory != null) {
             paint.setColor(PLAYER_ARROW_COLOR);
             drawArrow(canvas, marks.ratedMove[0], marks.ratedMove[1], size, flip);
             drawMoveBadge(canvas, size, flip, marks.ratedMove[1], marks.moveCategory);
-        }
+        } else syncMoveBadge(null, Board.NONE);
         for (ManualArrow arrow : manualArrows) {
             drawArrow(canvas, arrow.from, arrow.to, size, flip, arrow.progress, true);
         }
-        if (marks.engineDisclosure) drawEngineDisclosure(canvas, size);
+        if (marks.engineDisclosure) drawEngineDisclosure(canvas, size, marks.engineRank);
+        else if (marks.engineRank > 1) drawRankBadge(canvas, size, marks.engineRank);
         if (marks.drawing && marks.start != Board.NONE) drawDrawingPreview(canvas, size, flip);
         else previewX = Float.NaN;
         if (marks.drawing) {
@@ -195,8 +251,91 @@ final class MarksLayer extends View {
         }
     }
 
-    private void drawEngineDisclosure(Canvas canvas, float size) {
-        String text = "ENGINE ASSIST ON";
+    private void drawEngineMoves(Canvas canvas, int[][] current, float size, boolean flip, boolean playerToMove) {
+        if (engineTransition >= 1f || previousEngineMoves.length == 0) {
+            for (int i = current.length - 1; i >= 0; i--) {
+                paint.setColor(engineColor(i, playerToMove));
+                drawArrow(canvas, current[i][0], current[i][1], size, flip);
+            }
+            return;
+        }
+        float progress = engineTransition;
+        int shared = Math.min(previousEngineMoves.length, current.length);
+        for (int i = 0; i < shared; i++) {
+            int[] before = previousEngineMoves[i], after = current[i];
+            if (before[0] == after[0] && before[1] == after[1]) {
+                paint.setColor(engineColor(i, playerToMove));
+                drawArrow(canvas, after[0], after[1], size, flip);
+            } else {
+                drawInterpolatedArrow(canvas, before, after, size, flip, progress, engineColor(i, playerToMove));
+            }
+        }
+        for (int i = shared; i < current.length; i++) {
+            paint.setColor(withAlpha(engineColor(i, playerToMove), progress));
+            drawArrow(canvas, current[i][0], current[i][1], size, flip);
+        }
+        for (int i = previousEngineMoves.length - 1; i >= current.length; i--) {
+            paint.setColor(withAlpha(engineColor(i, playerToMove), 1f - progress));
+            drawArrow(canvas, previousEngineMoves[i][0], previousEngineMoves[i][1], size, flip);
+        }
+    }
+
+    private static int engineColor(int index, boolean playerToMove) {
+        return (index == 0) == playerToMove ? PLAYER_ARROW_COLOR : OPPONENT_ARROW_COLOR;
+    }
+
+    private void drawInterpolatedArrow(Canvas canvas, int[] before, int[] after, float size,
+                                       boolean flip, float progress, int color) {
+        float fromX = interpolate(squareCenterX(before[0], flip, size), squareCenterX(after[0], flip, size), progress);
+        float fromY = interpolate(squareCenterY(before[0], flip, size), squareCenterY(after[0], flip, size), progress);
+        float toX = interpolate(squareCenterX(before[1], flip, size), squareCenterX(after[1], flip, size), progress);
+        float toY = interpolate(squareCenterY(before[1], flip, size), squareCenterY(after[1], flip, size), progress);
+        float dx = toX - fromX, dy = toY - fromY;
+        float length = (float) Math.hypot(dx, dy);
+        if (length <= 0f) return;
+        float ux = dx / length, uy = dy / length;
+        float px = -uy, py = ux;
+        float shaft = size * HALF_WIDTH, head = Math.min(size * HEAD_LENGTH, length * 0.42f);
+        float wing = size * HEAD_HALF_WIDTH, baseX = toX - ux * head, baseY = toY - uy * head;
+        float tailX = fromX + ux * size * TAIL_PADDING, tailY = fromY + uy * size * TAIL_PADDING;
+        path.reset();
+        path.moveTo(tailX + px * shaft, tailY + py * shaft);
+        path.lineTo(baseX + px * shaft, baseY + py * shaft);
+        path.lineTo(baseX + px * wing, baseY + py * wing);
+        path.lineTo(toX, toY);
+        path.lineTo(baseX - px * wing, baseY - py * wing);
+        path.lineTo(baseX - px * shaft, baseY - py * shaft);
+        path.lineTo(tailX - px * shaft, tailY - py * shaft);
+        path.close();
+        glow.setColor(withAlpha(color, 0.34f));
+        glow.setStrokeWidth(size * 0.07f);
+        canvas.drawPath(path, glow);
+        paint.setColor(color);
+        canvas.drawPath(path, paint);
+    }
+
+    private float squareCenterX(int square, boolean flip, float size) {
+        return Board.left(square, flip, size) + size / 2f;
+    }
+
+    private float squareCenterY(int square, boolean flip, float size) {
+        return Board.top(square, flip, size) + size / 2f;
+    }
+
+    private static float interpolate(float start, float end, float progress) {
+        return start + (end - start) * progress;
+    }
+
+    private void drawEngineDisclosure(Canvas canvas, float size, int rank) {
+        String text = "ENGINE ASSIST ON  ·  #" + rank;
+        drawPill(canvas, size, text);
+    }
+
+    private void drawRankBadge(Canvas canvas, float size, int rank) {
+        drawPill(canvas, size, "MOVE #" + rank);
+    }
+
+    private void drawPill(Canvas canvas, float size, String text) {
         label.setTextSize(size * 0.17f);
         float pad = size * 0.1f, top = size * 0.08f, right = size * 7.92f;
         float width = label.measureText(text) + 2 * pad;
@@ -206,15 +345,22 @@ final class MarksLayer extends View {
     }
 
     private void drawMoveBadge(Canvas canvas, float size, boolean flip, int square, String category) {
+        syncMoveBadge(category, square);
+        float radius = size * 0.22f;
+        float centerX = Board.left(square, flip, size) + size * 0.79f;
+        float centerY = Board.top(square, flip, size) + size * 0.21f;
+        centerX = Math.max(radius, Math.min(size * 8 - radius, centerX));
+        centerY = Math.max(radius, Math.min(size * 8 - radius, centerY));
+        int save = canvas.save();
+        canvas.scale(moveBadgeScale, moveBadgeScale, centerX, centerY);
         Drawable icon = classificationIcon(category);
         if (icon != null) {
             float dimension = size * 0.48f;
-            float centerX = Board.left(square, flip, size) + size * 0.79f;
-            float centerY = Board.top(square, flip, size) + size * 0.21f;
             float left = Math.max(0f, Math.min(size * 8 - dimension, centerX - dimension / 2));
             float top = Math.max(0f, Math.min(size * 8 - dimension, centerY - dimension / 2));
             icon.setBounds(Math.round(left), Math.round(top), Math.round(left + dimension), Math.round(top + dimension));
             icon.draw(canvas);
+            canvas.restoreToCount(save);
             return;
         }
         String symbol;
@@ -235,11 +381,6 @@ final class MarksLayer extends View {
             case "MISS": symbol = "X"; color = 0xFFDF5353; break;
             default: return;
         }
-        float radius = size * 0.22f;
-        float centerX = Board.left(square, flip, size) + size * 0.79f;
-        float centerY = Board.top(square, flip, size) + size * 0.21f;
-        centerX = Math.max(radius, Math.min(size * 8 - radius, centerX));
-        centerY = Math.max(radius, Math.min(size * 8 - radius, centerY));
         badge.setColor(0xE61E1D1B);
         canvas.drawCircle(centerX, centerY, radius + size * 0.035f, badge);
         badge.setColor(color);
@@ -248,6 +389,26 @@ final class MarksLayer extends View {
         label.setTextAlign(Paint.Align.CENTER);
         canvas.drawText(symbol, centerX, centerY - (label.ascent() + label.descent()) / 2, label);
         label.setTextAlign(Paint.Align.LEFT);
+        canvas.restoreToCount(save);
+    }
+
+    private void syncMoveBadge(String category, int square) {
+        String next = category + ":" + square;
+        if (next.equals(moveBadgeKey)) return;
+        moveBadgeKey = next;
+        if (moveBadgeAnimator != null) moveBadgeAnimator.cancel();
+        if (Features.reducedMotion()) {
+            moveBadgeScale = 1f;
+            return;
+        }
+        moveBadgeAnimator = ValueAnimator.ofFloat(0.72f, 1.08f, 1f);
+        moveBadgeAnimator.setDuration(360);
+        moveBadgeAnimator.setInterpolator(new OvershootInterpolator(1.15f));
+        moveBadgeAnimator.addUpdateListener(value -> {
+            moveBadgeScale = (float) value.getAnimatedValue();
+            invalidate();
+        });
+        moveBadgeAnimator.start();
     }
 
     private Drawable classificationIcon(String category) {

@@ -117,6 +117,7 @@ private val arrowsResourcePatch = resourcePatch(
         document("res/values/strings.xml").use { document ->
             document.addString("morphe_arrows", "Arrows")
             document.addString("morphe_clear_arrows", "Clear")
+            document.addString("morphe_stockfish", "Stockfish")
         }
 
         CONTROL_BARS.forEach { (layout, neighbours) ->
@@ -148,12 +149,17 @@ private val arrowsResourcePatch = resourcePatch(
                 )
                 val clear = button(
                     "morpheClearArrowsControlView", "clear", "glyph_board_simple_badge_cross", "morphe_clear_arrows",
-                    "@+id/morpheArrowsControlView", "@+id/$afterId",
+                    "@+id/morpheArrowsControlView", "@+id/morpheStockfishControlView",
+                )
+                val stockfish = button(
+                    "morpheStockfishControlView", "stockfish", "glyph_device_chip", "morphe_stockfish",
+                    "@+id/morpheClearArrowsControlView", "@+id/$afterId",
                 )
                 before.setAttribute("app:layout_constraintEnd_toStartOf", "@+id/morpheArrowsControlView")
-                after.setAttribute("app:layout_constraintStart_toEndOf", "@+id/morpheClearArrowsControlView")
+                after.setAttribute("app:layout_constraintStart_toEndOf", "@+id/morpheStockfishControlView")
                 after.parentNode.insertBefore(draw, after)
                 after.parentNode.insertBefore(clear, after)
+                after.parentNode.insertBefore(stockfish, after)
             }
         }
     }
@@ -368,6 +374,10 @@ val arrowsPatch = bytecodePatch(
                         invoke-static { v0 }, $ARROWS_BAR->bind(Ljava/lang/Object;)V
                         :morphe_arrows_state
 
+                        invoke-static { }, $ARROWS_BAR->showArrows()Z
+                        move-result v0
+                        if-eqz v0, :morphe_stockfish_button
+
                         invoke-static { }, $ARROWS_BAR->arrowsColor()J
                         move-result-wide v0
                         const-wide/16 v2, 0x0
@@ -408,6 +418,30 @@ val arrowsPatch = bytecodePatch(
                         const/4 v6, 0x0
                         const/4 v7, 0x0
                         invoke-static { }, $ARROWS_BAR->onClear()Lkotlin/jvm/functions/Function0;
+                        move-result-object v8
+                        move-object/from16 v9, p2
+                        check-cast v9, $COMPOSER
+                        const/4 v10, 0x0
+                        const/16 v11, 0x74
+                        invoke-static/range { v0 .. v11 }, $buttonCall
+
+                        :morphe_stockfish_button
+                        invoke-static { }, $ARROWS_BAR->showStockfish()Z
+                        move-result v0
+                        if-eqz v0, :morphe_arrows_bar
+
+                        move-object/from16 v0, p1
+                        check-cast v0, $rowType
+                        invoke-static { }, $ARROWS_BAR->stockfishIcon()I
+                        move-result v1
+                        invoke-static { }, $ARROWS_BAR->stockfishLabel()Ljava/lang/String;
+                        move-result-object v2
+                        const/4 v3, 0x0
+                        const/4 v4, 0x0
+                        const/4 v5, 0x0
+                        const/4 v6, 0x0
+                        const/4 v7, 0x0
+                        invoke-static { }, $ARROWS_BAR->onStockfish()Lkotlin/jvm/functions/Function0;
                         move-result-object v8
                         move-object/from16 v9, p2
                         check-cast v9, $COMPOSER

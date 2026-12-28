@@ -8,6 +8,8 @@ import android.widget.FrameLayout;
 import java.lang.reflect.Method;
 
 import app.noam.extension.chesscom.Utils;
+import app.noam.extension.chesscom.stockfish.Analysis;
+import app.noam.extension.chesscom.stockfish.AnalysisControls;
 import app.noam.extension.chesscom.theme.Accent;
 
 /**
@@ -18,13 +20,15 @@ public final class ArrowsButton extends FrameLayout {
     private static final String BOTTOM_BUTTON = "com.chess.internal.views.BottomButton";
 
     private final boolean clear;
+    private final boolean stockfish;
     private View button;
     private Method setColor, setColorStateList;
 
     public ArrowsButton(Context context, AttributeSet attrs) {
         super(context, attrs);
         clear = "clear".equals(getTag());
-        if (!Arrows.enabled()) {
+        stockfish = "stockfish".equals(getTag());
+        if (stockfish ? !Analysis.enabled() : !Arrows.enabled()) {
             setVisibility(GONE);
             return;
         }
@@ -43,7 +47,8 @@ public final class ArrowsButton extends FrameLayout {
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         addView(button, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
         button.setOnClickListener(view -> {
-            if (clear) Arrows.clear(this);
+            if (stockfish) AnalysisControls.open();
+            else if (clear) Arrows.clear(this);
             else Arrows.toggleDrawing(this);
         });
         Arrows.register(this);
@@ -57,7 +62,7 @@ public final class ArrowsButton extends FrameLayout {
 
     /** The draw button takes the app's accent color while drawing; Clear is dimmed when there is nothing to clear. */
     void refresh() {
-        if (button == null) return;
+        if (button == null || stockfish) return;
         if (clear) {
             button.setAlpha(Arrows.hasMarks(this) ? 1f : 0.5f);
             return;

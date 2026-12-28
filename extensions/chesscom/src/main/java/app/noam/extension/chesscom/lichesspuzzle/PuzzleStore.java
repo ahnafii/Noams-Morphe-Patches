@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.zip.GZIPInputStream;
 
 import app.noam.extension.chesscom.Utils;
@@ -49,12 +50,14 @@ final class PuzzleStore extends SQLiteOpenHelper {
         final String fen;
         final String moves;
         final int rating;
+        final boolean mistake;
 
-        Puzzle(long number, String fen, String moves, int rating) {
+        Puzzle(long number, String fen, String moves, int rating, boolean mistake) {
             this.number = number;
             this.fen = fen;
             this.moves = moves;
             this.rating = rating;
+            this.mistake = mistake;
         }
     }
 
@@ -100,7 +103,7 @@ final class PuzzleStore extends SQLiteOpenHelper {
     }
 
     int count() {
-        return number("SELECT COUNT(*) FROM puzzles");
+        return number("SELECT COUNT(*) FROM puzzles WHERE id NOT LIKE 'morphe-mistake-%'");
     }
 
     /** Whether any puzzle is on the phone, without counting them all. */
@@ -125,8 +128,26 @@ final class PuzzleStore extends SQLiteOpenHelper {
     /** Removes every puzzle from the phone. */
     void clear() {
         SQLiteDatabase db = getWritableDatabase();
-        db.execSQL("DELETE FROM puzzles");
+        db.execSQL("DELETE FROM puzzles WHERE id NOT LIKE 'morphe-mistake-%'");
         db.execSQL("DELETE FROM missed");
+    }
+
+    boolean saveMistake(String fen, String moves, int rating) {
+        ContentValues values = new ContentValues();
+        values.put("id", "morphe-mistake-" + UUID.randomUUID());
+        values.put("fen", fen);
+        values.put("moves", moves);
+        values.put("rating", rating);
+        values.put("themes", 0);
+        values.put("state", NEW);
+        try {
+            long row = getWritableDatabase().insert("puzzles", null, values);
+            if (row < 0) Utils.log("Could not save a Stockfish mistake puzzle to the local database");
+            return row >= 0;
+        } catch (SQLiteFullException exception) {
+            Utils.logError("Stockfish mistake puzzle could not be saved: local puzzle storage is full", exception);
+            return false;
+        }
     }
 
     /** Puzzles stored per transaction, so nothing else waits on the database for longer than one. */
@@ -243,7 +264,8 @@ final class PuzzleStore extends SQLiteOpenHelper {
      */
     List<Puzzle> take(int rating, int distance, int count, long themes) {
         List<Puzzle> puzzles = new ArrayList<>();
-        String themed = themes == 0 ? "" : " AND (themes & " + themes + ") <> 0";
+        String themed = " AND id NOT LIKE 'morphe-mistake-%'"
+            + (themes == 0 ? "" : " AND (themes & " + themes + ") <> 0");
         for (int window = distance; window <= 3200 && puzzles.size() < count; window *= 2) {
             take("state = " + NEW + " AND rating BETWEEN " + (rating - window) + " AND " + (rating + window) + themed,
                 count, puzzles);
@@ -258,13 +280,24 @@ final class PuzzleStore extends SQLiteOpenHelper {
         return puzzles;
     }
 
+    List<Puzzle> takeMistakes(int count) {
+        List<Puzzle> puzzles = new ArrayList<>();
+        take("state = " + NEW + " AND id LIKE 'morphe-mistake-%'", count, puzzles);
+        return puzzles;
+    }
+
+    int mistakeCount() {
+        return number("SELECT COUNT(*) FROM puzzles WHERE id LIKE 'morphe-mistake-%' AND state <> " + ANSWERED);
+    }
+
     private void take(String which, int count, List<Puzzle> puzzles) {
         SQLiteDatabase db = getWritableDatabase();
         // Choosing needs the index only, however many there are to choose from.
-        try (Cursor cursor = db.rawQuery("SELECT number, fen, moves, rating FROM puzzles WHERE number IN (SELECT number "
+        try (Cursor cursor = db.rawQuery("SELECT number, id, fen, moves, rating FROM puzzles WHERE number IN (SELECT number "
                 + "FROM puzzles WHERE " + which + " ORDER BY RANDOM() LIMIT " + (count - puzzles.size()) + ")", null)) {
             while (cursor.moveToNext()) {
-                Puzzle puzzle = new Puzzle(cursor.getLong(0), cursor.getString(1), cursor.getString(2), cursor.getInt(3));
+                Puzzle puzzle = new Puzzle(cursor.getLong(0), cursor.getString(2), cursor.getString(3), cursor.getInt(4),
+                    cursor.getString(1).startsWith("morphe-mistake-"));
                 puzzles.add(puzzle);
                 db.execSQL("UPDATE puzzles SET state = " + GIVEN + " WHERE number = " + puzzle.number);
             }

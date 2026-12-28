@@ -19,6 +19,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadLocalRandom;
 
 import app.noam.extension.chesscom.Features;
 import app.noam.extension.chesscom.Utils;
@@ -27,6 +28,7 @@ import app.noam.extension.chesscom.gamereview.BoardUtil;
 import app.noam.extension.chesscom.gamereview.GameReview;
 import app.noam.extension.chesscom.gamereview.LichessMath;
 import app.noam.extension.chesscom.gamereview.OpeningBook;
+import app.noam.extension.chesscom.lichesspuzzle.LichessPuzzles;
 
 /**
  * Stockfish on the phone, offline: best-move arrows, and an eval bar where chess.com has none, on
@@ -65,6 +67,10 @@ public final class Analysis {
     public static final String[] DEPTH_NAMES = {"Quick", "Normal", "Deep"};
     private static final String DEPTH = "stockfish_depth";
     private static final String LINES = "stockfish_lines";
+    private static final String RANK_START = "stockfish_rank_start";
+    private static final String RANK_END = "stockfish_rank_end";
+    private static final String LAST_RECAP = "stockfish_last_recap";
+    private static final int MAX_MOVE_RANK = 50;
     private static final String ARROWS = "stockfish_arrows";
     private static final String BAR = "stockfish_bar";
     private static final String LIVE_GAMES = "stockfish_live_games";
@@ -84,11 +90,16 @@ public final class Analysis {
 
     /** The position the board shows now; older searches stop and their results are dropped. */
     private static volatile String wanted;
+    private static volatile WeakReference<Object> lastPosition = new WeakReference<>(null);
     private static WeakReference<View> wantedScreen = new WeakReference<>(null);
     private static volatile boolean searching;
     private static volatile EvaluatedPosition lastEvaluatedPosition;
     private static volatile RatedMove lastRatedMove;
     private static final List<String> gameMoveHistory = new ArrayList<>();
+    private static final List<String> gameRatedCategories = new ArrayList<>();
+    private static int opponentMovesObserved;
+    private static int opponentCapturesObserved;
+    private static final int[] opponentPieceCounts = new int[6];
     private static String gameStartFen;
     private static String lastGameFen;
     private static String gameHistoryScreenName;
@@ -107,8 +118,13 @@ public final class Analysis {
         final int candidateCount;
         final int requestedLines;
         final String bestMove;
+        final int selectedRank;
+        final String thinkTime;
+        final List<String> selectedLine;
+        final List<String> bestLine;
 
-        EvaluatedPosition(String fen, String screenName, View screen, Engine.Result result) {
+        EvaluatedPosition(String fen, String screenName, View screen, Engine.Result result,
+                          int selectedRank, boolean bookMove) {
             this.fen = fen;
             this.screenName = screenName;
             this.screen = new WeakReference<>(screen);
@@ -118,6 +134,12 @@ public final class Analysis {
             this.candidateCount = result.moves.size();
             this.requestedLines = result.lineScores.length;
             this.bestMove = result.moves.isEmpty() ? null : result.moves.get(0);
+            this.selectedRank = result.moves.isEmpty() ? 1 : Math.min(selectedRank, result.moves.size());
+            this.thinkTime = estimateThinkTime(result, this.selectedRank, bookMove);
+            List<String> line = this.selectedRank <= result.variations.size()
+                ? result.variations.get(this.selectedRank - 1) : Collections.emptyList();
+            this.selectedLine = line.isEmpty() ? result.pv : new ArrayList<>(line);
+            this.bestLine = new ArrayList<>(result.pv);
         }
     }
 
@@ -132,6 +154,8 @@ public final class Analysis {
         final int to;
         final String playedMove;
         final String bestMove;
+        final String beforeFen;
+        final List<String> bestLine;
 
         MoveToRate(EvaluatedPosition before, boolean whiteMoved, int from, int to, String playedMove) {
             this.beforeScore = before.score;
@@ -144,6 +168,8 @@ public final class Analysis {
             this.to = to;
             this.playedMove = playedMove;
             this.bestMove = before.bestMove;
+            this.beforeFen = before.fen;
+            this.bestLine = before.bestLine;
         }
     }
 
@@ -151,11 +177,23 @@ public final class Analysis {
         final int from;
         final int to;
         final String category;
+        final String playedMove;
+        final String bestMove;
+        final float evaluationLoss;
+        final String beforeFen;
+        final List<String> bestLine;
+        boolean savedAsPuzzle;
 
-        RatedMove(int from, int to, String category) {
+        RatedMove(int from, int to, String category, String playedMove, String bestMove, float evaluationLoss,
+                  String beforeFen, List<String> bestLine) {
             this.from = from;
             this.to = to;
             this.category = category;
+            this.playedMove = playedMove;
+            this.bestMove = bestMove;
+            this.evaluationLoss = evaluationLoss;
+            this.beforeFen = beforeFen;
+            this.bestLine = new ArrayList<>(bestLine);
         }
     }
 
@@ -184,6 +222,7 @@ public final class Analysis {
             debug("Board hook fired, but Stockfish analysis is switched off in Noam's Patches.");
             return;
         }
+        lastPosition = new WeakReference<>(position);
         // The first position is set while the screen is still being created.
         Activity activity = Utils.topActivity();
         if (activity == null) {
@@ -291,16 +330,52 @@ public final class Analysis {
             resetGameHistory(fen, screenName, screen);
             return;
         }
+        recordOpponentStyle(lastGameFen, move, whiteMoved, screen);
         gameMoveHistory.add(uci);
         lastGameFen = fen;
     }
 
     private static void resetGameHistory(String fen, String screenName, View screen) {
+        persistGameRecap();
         gameMoveHistory.clear();
+        gameRatedCategories.clear();
+        opponentMovesObserved = 0;
+        opponentCapturesObserved = 0;
+        Arrays.fill(opponentPieceCounts, 0);
         gameStartFen = fen;
         lastGameFen = fen;
         gameHistoryScreenName = screenName;
         gameHistoryScreen = new WeakReference<>(screen);
+    }
+
+    private static void recordOpponentStyle(String beforeFen, int[] move, boolean whiteMoved, View screen) {
+        Boolean playerWhite = Arrows.playerIsWhite(screen);
+        if (playerWhite == null || playerWhite == whiteMoved) return;
+        char[] board = boardFromFen(beforeFen);
+        if (board == null) return;
+        char piece = board[move[0]];
+        boolean capture = board[move[1]] != '\0';
+        String[] fields = beforeFen.split(" +");
+        if (!capture && Character.toLowerCase(piece) == 'p' && move[0] % 8 != move[1] % 8
+            && fields.length > 3 && BoardUtil.squareName(move[1]).equals(fields[3])) {
+            capture = true;
+        }
+        opponentMovesObserved++;
+        if (capture) opponentCapturesObserved++;
+        int type = pieceIndex(piece);
+        if (type >= 0) opponentPieceCounts[type]++;
+    }
+
+    private static int pieceIndex(char piece) {
+        switch (Character.toLowerCase(piece)) {
+            case 'p': return 0;
+            case 'n': return 1;
+            case 'b': return 2;
+            case 'r': return 3;
+            case 'q': return 4;
+            case 'k': return 5;
+            default: return -1;
+        }
     }
 
     private static String uciMove(String beforeFen, String afterFen, int[] move, boolean whiteMoved) {
@@ -401,13 +476,17 @@ public final class Analysis {
             }
         }
         boolean bookMove = moveToRate != null && openingBookMove(openingStart, openingMoves);
-        debug("Stockfish started; searching at depth " + depth() + " with " + lines() + " line(s).");
+        int rankLow = rankStart(), rankHigh = rankEnd();
+        int chosenRank = rankLow == rankHigh ? rankLow : ThreadLocalRandom.current().nextInt(rankLow, rankHigh + 1);
+        int searchLines = Math.max(lines(), rankHigh);
+        debug("Stockfish started; searching at depth " + depth() + " with " + searchLines + " line(s).");
         searching = true;
         Engine.Result result;
         try {
-            result = ENGINE.analyze(fen, depth(), lines(),
+            result = ENGINE.analyze(fen, depth(), searchLines,
                 partial -> publish(
-                    fen, screenName, partial, screen, withBar, disclose, moveToRate, playerToMove, bookMove, false
+                    fen, screenName, partial, screen, withBar, disclose, moveToRate, playerToMove, bookMove,
+                    chosenRank, false
                 ));
         } finally {
             searching = false;
@@ -415,7 +494,8 @@ public final class Analysis {
         if (!result.valid()) {
             debug("Stockfish returned no valid move. Check Morphe logs for engine errors.");
         }
-        publish(fen, screenName, result, screen, withBar, disclose, moveToRate, playerToMove, bookMove, true);
+        publish(fen, screenName, result, screen, withBar, disclose, moveToRate, playerToMove, bookMove,
+            chosenRank, true);
         MAIN.removeCallbacks(IDLE);
         MAIN.postDelayed(IDLE, IDLE_MS);
     }
@@ -430,6 +510,7 @@ public final class Analysis {
         MoveToRate moveToRate,
         boolean playerToMove,
         boolean bookMove,
+        int selectedRank,
         boolean finalResult
     ) {
         if (!fen.equals(wanted)) return;
@@ -437,15 +518,25 @@ public final class Analysis {
             debug("No valid Stockfish result was available to display.");
             return;
         }
-        int[][] moves = arrows() ? predictionMoves(result, playerToMove) : new int[0][];
+        int displayedRank = playerToMove ? selectedRank : opponentPreferredRank(result, fen, selectedRank);
+        int[][] moves = arrows() ? predictionMoves(result, playerToMove, displayedRank) : new int[0][];
         float score = withBar && bar() ? result.score : Float.NaN;
         if (finalResult && fen.equals(wanted)) {
             if (moveToRate != null) {
                 String category = rateMove(moveToRate, result, fen, bookMove);
-                if (category != null) lastRatedMove = new RatedMove(moveToRate.from, moveToRate.to, category);
+                if (category != null) {
+                    float loss = moveToRate.whiteMoved
+                        ? moveToRate.beforeScore - result.score : result.score - moveToRate.beforeScore;
+                    lastRatedMove = new RatedMove(moveToRate.from, moveToRate.to, category, moveToRate.playedMove,
+                        moveToRate.bestMove, Math.max(0f, loss), moveToRate.beforeFen, moveToRate.bestLine);
+                    gameRatedCategories.add(category);
+                    persistGameRecap();
+                }
             }
             View view = screen.get();
-            if (view != null) lastEvaluatedPosition = new EvaluatedPosition(fen, screenName, view, result);
+            if (view != null) {
+                lastEvaluatedPosition = new EvaluatedPosition(fen, screenName, view, result, selectedRank, bookMove);
+            }
         }
         RatedMove ratedMove = arrows() && !playerToMove ? lastRatedMove : null;
         MAIN.post(() -> {
@@ -463,7 +554,8 @@ public final class Analysis {
                 disclose,
                 playerToMove,
                 ratedMove == null ? null : new int[]{ratedMove.from, ratedMove.to},
-                ratedMove == null ? null : ratedMove.category
+                ratedMove == null ? null : ratedMove.category,
+                result.moves.isEmpty() ? 1 : Math.min(displayedRank, result.moves.size())
             )) {
                 debug("Displayed " + moves.length + " principal-variation arrow(s) at depth " + result.depth + ".");
             } else {
@@ -473,10 +565,12 @@ public final class Analysis {
     }
 
     /** The best move and its predicted reply from Stockfish's principal variation. */
-    private static int[][] predictionMoves(Engine.Result result, boolean playerToMove) {
-        List<String> pv = result.pv.isEmpty()
-            ? (result.moves.isEmpty() ? Collections.emptyList() : Collections.singletonList(result.moves.get(0)))
-            : result.pv;
+    private static int[][] predictionMoves(Engine.Result result, boolean playerToMove, int selectedRank) {
+        if (result.moves.isEmpty()) return new int[0][];
+        int index = Math.min(Math.max(0, selectedRank - 1), result.moves.size() - 1);
+        List<String> pv = index < result.variations.size() ? result.variations.get(index) : Collections.emptyList();
+        if (pv.isEmpty() && index == 0) pv = result.pv;
+        if (pv.isEmpty()) pv = Collections.singletonList(result.moves.get(index));
         int[][] moves = new int[Math.min(playerToMove ? 2 : 1, pv.size())][];
         int count = 0;
         for (int i = 0; i < moves.length; i++) {
@@ -491,6 +585,100 @@ public final class Analysis {
             };
         }
         return count == moves.length ? moves : Arrays.copyOf(moves, count);
+    }
+
+    private static int opponentPreferredRank(Engine.Result result, String fen, int fallbackRank) {
+            if (opponentMovesObserved < 3 || result.moves.isEmpty()) return fallbackRank;
+            float captureRate = opponentCapturesObserved / (float) opponentMovesObserved;
+            boolean prefersCaptures = captureRate >= 0.6f;
+            boolean avoidsCaptures = captureRate <= 0.2f;
+            char[] board = boardFromFen(fen);
+            if (board == null) return fallbackRank;
+            int bestRank = -1, bestScore = 0;
+            int candidates = Math.min(10, result.moves.size());
+            for (int i = 0; i < candidates; i++) {
+                String move = result.moves.get(i);
+                if (move.length() < 4) continue;
+                int from = squareFromUci(move, 0), to = squareFromUci(move, 2);
+                if (from < 0 || to < 0) continue;
+                char piece = board[from];
+                boolean capture = board[to] != '\0';
+                String[] fields = fen.split(" +");
+                if (!capture && Character.toLowerCase(piece) == 'p' && from % 8 != to % 8
+                    && fields.length > 3 && BoardUtil.squareName(to).equals(fields[3])) {
+                    capture = true;
+                }
+                int score = 0;
+                if (prefersCaptures && capture || avoidsCaptures && !capture) score += 3;
+                int type = pieceIndex(piece);
+                if (type >= 0 && opponentPieceCounts[type] >= 2) score += 2;
+                score -= i;
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestRank = i + 1;
+                }
+            }
+            return bestRank < 0 ? fallbackRank : bestRank;
+        }
+
+        private static int squareFromUci(String move, int offset) {
+            char file = move.charAt(offset), rank = move.charAt(offset + 1);
+            if (file < 'a' || file > 'h' || rank < '1' || rank > '8') return -1;
+            return (rank - '1') * 8 + file - 'a';
+        }
+
+    public static String opponentStyleSummary() {
+        if (opponentMovesObserved < 3) {
+            return "Learning from this game's moves (" + opponentMovesObserved + "/3 observed).";
+        }
+        int captures = Math.round(opponentCapturesObserved * 100f / opponentMovesObserved);
+        return "Using this game's " + opponentMovesObserved + " observed moves; "
+            + captures + "% were captures. History stays in memory for this game only.";
+    }
+
+    private static void persistGameRecap() {
+        if (gameRatedCategories.isEmpty()) return;
+        SharedPreferences preferences = Features.preferences();
+        if (preferences != null) preferences.edit().putString(LAST_RECAP, recapText()).apply();
+    }
+
+    private static String recapText() {
+        int blunders = 0, mistakes = 0, inaccuracies = 0, brilliant = 0, best = 0, good = 0;
+        for (String category : gameRatedCategories) {
+            switch (category) {
+                case "BLUNDER": blunders++; break;
+                case "MISTAKE": mistakes++; break;
+                case "INACCURACY": inaccuracies++; break;
+                case "BRILLIANT":
+                case "GREAT_FIND": brilliant++; break;
+                case "BEST":
+                case "EXCELLENT": best++; break;
+                case "GOOD": good++; break;
+                default: break;
+            }
+        }
+        return gameRatedCategories.size() + " of your moves rated · " + brilliant + " brilliant/great · "
+            + best + " best/excellent · " + good + " good · " + inaccuracies + " inaccuracies · "
+            + mistakes + " mistakes · " + blunders + " blunders";
+    }
+
+    public static String gameRecap() {
+        if (!gameRatedCategories.isEmpty()) return "Game so far: " + recapText();
+        SharedPreferences preferences = Features.preferences();
+        String previous = preferences == null ? null : preferences.getString(LAST_RECAP, null);
+        return previous == null ? "Move ratings will appear here as the game progresses." : "Last game: " + previous;
+    }
+
+    private static String estimateThinkTime(Engine.Result result, int rank, boolean bookMove) {
+        if (bookMove) return "About 1-2 seconds · familiar opening";
+        if (result.moves.size() <= 1) return "About 1-3 seconds · likely forced";
+        float[] scores = result.lineScores;
+        float gap = scores.length > 1 ? Math.abs(scores[0] - scores[1]) : 0f;
+        if (rank == 1 && gap >= 2f) return "About 2-5 seconds · clear standout";
+        if (rank >= 10 || result.moves.size() >= 20) return "About 15-30 seconds · hard to spot";
+        if (rank >= 4 || gap < 0.25f) return "About 8-18 seconds · several close choices";
+        if (gap >= 0.9f) return "About 3-7 seconds · strong candidate";
+        return "About 5-12 seconds · rough estimate";
     }
 
     private static MoveToRate moveToRate(EvaluatedPosition previous, String fen, String screenName, View screen) {
@@ -646,9 +834,14 @@ public final class Analysis {
     }
 
     private static void resetMoveTracking() {
+        persistGameRecap();
         lastEvaluatedPosition = null;
         lastRatedMove = null;
         gameMoveHistory.clear();
+        gameRatedCategories.clear();
+        opponentMovesObserved = 0;
+        opponentCapturesObserved = 0;
+        Arrays.fill(opponentPieceCounts, 0);
         gameStartFen = null;
         lastGameFen = null;
         gameHistoryScreenName = null;
@@ -706,7 +899,7 @@ public final class Analysis {
 
     public static void setDepthIndex(int index) {
         SharedPreferences preferences = Features.preferences();
-        if (preferences != null) preferences.edit().putInt(DEPTH, index).apply();
+        if (preferences != null) preferences.edit().putInt(DEPTH, Math.max(0, Math.min(DEPTHS.length - 1, index))).apply();
         wanted = null;
     }
 
@@ -722,7 +915,29 @@ public final class Analysis {
 
     public static void setLines(int lines) {
         SharedPreferences preferences = Features.preferences();
-        if (preferences != null) preferences.edit().putInt(LINES, lines).apply();
+        if (preferences != null) preferences.edit().putInt(LINES, Math.max(1, Math.min(3, lines))).apply();
+        wanted = null;
+    }
+
+    public static int rankStart() {
+        SharedPreferences preferences = Features.preferences();
+        int rank = preferences == null ? 1 : preferences.getInt(RANK_START, 1);
+        return Math.max(1, Math.min(MAX_MOVE_RANK, rank));
+    }
+
+    public static int rankEnd() {
+        SharedPreferences preferences = Features.preferences();
+        int rank = preferences == null ? 1 : preferences.getInt(RANK_END, 1);
+        return Math.max(rankStart(), Math.min(MAX_MOVE_RANK, rank));
+    }
+
+    public static void setRankRange(int start, int end) {
+        int low = Math.max(1, Math.min(MAX_MOVE_RANK, start));
+        int high = Math.max(low, Math.min(MAX_MOVE_RANK, end));
+        SharedPreferences preferences = Features.preferences();
+        if (preferences != null) {
+            preferences.edit().putInt(RANK_START, low).putInt(RANK_END, high).apply();
+        }
         wanted = null;
     }
 
@@ -774,5 +989,57 @@ public final class Analysis {
         if (searching) ENGINE.stopSearch();
         View screen = wantedScreen.get();
         if (!on && screen != null) MAIN.post(() -> Arrows.clearEngine(screen));
+    }
+
+    /** Re-runs the current board position after in-game controls are applied. */
+    public static void refresh() {
+        Object position = lastPosition.get();
+        if (position != null) onPosition(position);
+    }
+
+    public static String thinkTimeEstimate() {
+        EvaluatedPosition evaluated = lastEvaluatedPosition;
+        return evaluated == null ? "Waiting for a completed position analysis."
+            : evaluated.thinkTime + " (very approximate; based on move rank and engine alternatives)";
+    }
+
+    public static String lastMoveExplanation() {
+        RatedMove move = lastRatedMove;
+        if (move == null) return "After your next move, Stockfish will compare it with the engine's top choice.";
+        String reason;
+        switch (move.category) {
+            case "BEST": reason = "It matched Stockfish's top move."; break;
+            case "BRILLIANT": reason = "The engine found a strong sacrifice in your move."; break;
+            case "GREAT_FIND": reason = "It was the standout move among the engine's candidates."; break;
+            case "FORCED": reason = "There was only one viable move."; break;
+            case "BOOK": reason = "It follows the offline opening book."; break;
+            case "BLUNDER":
+            case "MISTAKE":
+            case "INACCURACY":
+            case "MISS":
+                reason = "The position worsened by about " + String.format(Locale.ROOT, "%.1f", move.evaluationLoss)
+                    + " pawns.";
+                break;
+            default: reason = "It kept the position close to the engine's best line.";
+        }
+        String best = move.bestMove == null || move.bestMove.equals(move.playedMove)
+            ? "" : " Stockfish preferred " + move.bestMove + ".";
+        return move.category.replace('_', ' ') + " · " + reason + best
+            + " These live ratings are approximate.";
+    }
+
+    public static boolean hasSaveableMistake() {
+        RatedMove move = lastRatedMove;
+        return move != null && !move.savedAsPuzzle && !move.bestLine.isEmpty()
+            && ("INACCURACY".equals(move.category) || "MISTAKE".equals(move.category)
+                || "BLUNDER".equals(move.category) || "MISS".equals(move.category));
+    }
+
+    public static boolean saveLastMistakeAsPuzzle() {
+        RatedMove move = lastRatedMove;
+        if (!hasSaveableMistake() || move == null) return false;
+        boolean saved = LichessPuzzles.saveMistakePuzzle(move.beforeFen, move.bestLine);
+        if (saved) move.savedAsPuzzle = true;
+        return saved;
     }
 }
