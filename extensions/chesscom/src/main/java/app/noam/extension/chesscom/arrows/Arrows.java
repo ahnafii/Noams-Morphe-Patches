@@ -41,6 +41,7 @@ public final class Arrows {
         float engineScore = Float.NaN;
         int engineMate;
         boolean engineOver;
+        boolean engineDisclosure;
 
         boolean isEmpty() {
             return arrows.isEmpty() && squares.isEmpty();
@@ -167,21 +168,23 @@ public final class Arrows {
     }
 
     /** Stockfish's result for the position on the board of {@code screen}. */
-    public static void showEngine(View screen, int[][] moves, float score, int mate, boolean over) {
+    public static void showEngine(View screen, int[][] moves, float score, int mate, boolean over, boolean disclosure) {
         Marks marks = marksNear(screen);
         if (marks == null) return;
         marks.engineMoves = moves;
         marks.engineScore = score;
         marks.engineMate = mate;
         marks.engineOver = over;
+        marks.engineDisclosure = disclosure;
         marks.invalidate();
     }
 
     public static void clearEngine(View screen) {
         Marks marks = marksNear(screen);
-        if (marks == null || (marks.engineMoves.length == 0 && Float.isNaN(marks.engineScore))) return;
+        if (marks == null || (marks.engineMoves.length == 0 && Float.isNaN(marks.engineScore) && !marks.engineDisclosure)) return;
         marks.engineMoves = new int[0][];
         marks.engineScore = Float.NaN;
+        marks.engineDisclosure = false;
         marks.invalidate();
     }
 

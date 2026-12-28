@@ -74,6 +74,7 @@ final class MarksLayer extends View {
         if (!Float.isNaN(marks.engineScore)) drawEval(canvas, size, flip);
         paint.setColor(Arrows.ARROW_COLOR);
         for (int[] arrow : marks.arrows) drawArrow(canvas, arrow[0], arrow[1], size, flip);
+        if (marks.engineDisclosure) drawEngineDisclosure(canvas, size);
         if (marks.drawing) {
             // Drawing mode: an orange frame round the board says pieces won't move.
             float width = size * 0.06f;
@@ -83,6 +84,16 @@ final class MarksLayer extends View {
         if (marks.drawing && marks.start != Board.NONE && marks.current != Board.NONE && marks.current != marks.start) {
             drawArrow(canvas, marks.start, marks.current, size, flip);
         }
+    }
+
+    private void drawEngineDisclosure(Canvas canvas, float size) {
+        String text = "ENGINE ASSIST ON";
+        label.setTextSize(size * 0.17f);
+        float pad = size * 0.1f, top = size * 0.08f, right = size * 7.92f;
+        float width = label.measureText(text) + 2 * pad;
+        rect.set(right - width, top, right, top + label.getTextSize() + 1.4f * pad);
+        canvas.drawRoundRect(rect, rect.height() / 2, rect.height() / 2, pill);
+        canvas.drawText(text, rect.left + pad, top + 0.7f * pad - label.ascent(), label);
     }
 
     /** A bar on the board's left edge, White's share growing from White's side, and the score. */

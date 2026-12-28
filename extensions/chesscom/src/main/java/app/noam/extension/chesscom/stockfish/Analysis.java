@@ -23,8 +23,8 @@ import app.noam.extension.chesscom.gamereview.GameReview;
 
 /**
  * Stockfish on the phone, offline: best-move arrows, and an eval bar where chess.com has none, on
- * the boards of the screens below. Live and daily games, puzzles and anything else played against
- * a person never get it.
+ * the boards of the screens below. Live games against bots get arrows only; human live games get
+ * arrows only when explicitly enabled. Daily games and puzzles never get it.
  */
 public final class Analysis {
     /**
@@ -38,6 +38,7 @@ public final class Analysis {
         "com.chess.features.live.archive.ArchivedLiveGameActivity",
         "com.chess.features.versusbots.archive.ArchivedBotGameActivityV2"
     ));
+    private static final String BOT_GAME_PACKAGE = "com.chess.features.versusbots.ui.game.";
     private static final String REVIEW_SCREEN = "com.chess.gamereview.v2.GameReviewActivity";
     /**
      * The analysis boards and Game Review draw chess.com's own eval bar, so they only get the arrows;
@@ -55,6 +56,7 @@ public final class Analysis {
     private static final String LINES = "stockfish_lines";
     private static final String ARROWS = "stockfish_arrows";
     private static final String BAR = "stockfish_bar";
+    private static final String LIVE_GAMES = "stockfish_live_games";
     /** The engine holds its network in memory, so it stops when nothing has asked for a while. */
     private static final long IDLE_MS = 120_000;
 
@@ -94,7 +96,15 @@ public final class Analysis {
         if (activity == null) return;
         String name = activity.getClass().getName();
         boolean withBar = SCREENS.contains(name);
-        if (!withBar && !ARROW_SCREENS.contains(name)) return;
+        boolean botGame = name.startsWith(BOT_GAME_PACKAGE);
+        boolean liveGame = isLiveGame(name) && !withBar;
+        if (liveGame && !liveGames()) {
+            wanted = null;
+            if (searching) ENGINE.stopSearch();
+            MAIN.post(() -> Arrows.clearEngine(activity.getWindow().getDecorView()));
+            return;
+        }
+        if (!withBar && !botGame && !liveGame && !ARROW_SCREENS.contains(name)) return;
         String fen = fen(position);
         if (fen == null) return;
         View decor = activity.getWindow().getDecorView();
@@ -114,12 +124,20 @@ public final class Analysis {
         MAIN.removeCallbacks(IDLE);
         MAIN.post(() -> {
             View view = screen.get();
-            if (view != null) Arrows.clearEngine(view);
+            if (view != null) {
+                Arrows.clearEngine(view);
+                if (liveGame) Arrows.showEngine(view, new int[0][], Float.NaN, 0, false, true);
+            }
         });
-        WORKER.execute(() -> analyze(fen, screen, withBar));
+        WORKER.execute(() -> analyze(fen, screen, withBar, liveGame));
     }
 
-    private static void analyze(String fen, WeakReference<View> screen, boolean withBar) {
+    private static boolean isLiveGame(String activityName) {
+        return activityName.startsWith("com.chess.features.live.")
+            || activityName.startsWith("com.chess.features.gameplayv6.ui.");
+    }
+
+    private static void analyze(String fen, WeakReference<View> screen, boolean withBar, boolean liveGame) {
         if (!fen.equals(wanted)) return;
         Context context = Utils.context();
         if (context == null) return;
@@ -133,22 +151,30 @@ public final class Analysis {
         searching = true;
         Engine.Result result;
         try {
-            result = ENGINE.analyze(fen, depth(), lines(), partial -> publish(fen, partial, screen, withBar));
+            result = ENGINE.analyze(fen, depth(), lines(), partial -> publish(fen, partial, screen, withBar, liveGame));
         } finally {
             searching = false;
         }
-        publish(fen, result, screen, withBar);
+        publish(fen, result, screen, withBar, liveGame);
         MAIN.removeCallbacks(IDLE);
         MAIN.postDelayed(IDLE, IDLE_MS);
     }
 
-    private static void publish(String fen, Engine.Result result, WeakReference<View> screen, boolean withBar) {
+    private static void publish(
+        String fen,
+        Engine.Result result,
+        WeakReference<View> screen,
+        boolean withBar,
+        boolean liveGame
+    ) {
         if (!fen.equals(wanted) || !result.valid()) return;
         int[][] moves = arrows() ? squares(result.moves) : new int[0][];
         float score = withBar && bar() ? result.score : Float.NaN;
         MAIN.post(() -> {
             View view = screen.get();
-            if (view != null && fen.equals(wanted)) Arrows.showEngine(view, moves, score, result.mate, result.over);
+            if (view != null && fen.equals(wanted)) {
+                Arrows.showEngine(view, moves, score, result.mate, result.over, liveGame);
+            }
         });
     }
 
@@ -245,5 +271,19 @@ public final class Analysis {
         SharedPreferences preferences = Features.preferences();
         if (preferences != null) preferences.edit().putBoolean(BAR, on).apply();
         wanted = null;
+    }
+
+    public static boolean liveGames() {
+        SharedPreferences preferences = Features.preferences();
+        return preferences != null && preferences.getBoolean(LIVE_GAMES, false);
+    }
+
+    public static void setLiveGames(boolean on) {
+        SharedPreferences preferences = Features.preferences();
+        if (preferences != null) preferences.edit().putBoolean(LIVE_GAMES, on).apply();
+        wanted = null;
+        if (searching) ENGINE.stopSearch();
+        View screen = wantedScreen.get();
+        if (!on && screen != null) MAIN.post(() -> Arrows.clearEngine(screen));
     }
 }
