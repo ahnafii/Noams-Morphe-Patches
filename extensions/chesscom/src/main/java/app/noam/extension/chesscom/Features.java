@@ -104,9 +104,9 @@ public final class Features {
                 + "without increment.",
             null, Features::shortTimeControlsPatched),
         new Feature(STOCKFISH, "Games", "glyph_device_chip", "Stockfish analysis",
-            "Stockfish 19 on your phone, offline: best-move arrows on finished games, the analysis boards, "
+            "Stockfish 19 on your phone, offline: best-move arrows in bot games, on finished games, the analysis boards, "
                 + "the game explorer and Game Review (in a Lichess review, on the moves Lichess didn't mark), "
-                + "and an eval bar where chess.com has none of its own. Live-game arrows are off by default, "
+                + "and an eval bar where chess.com has none of its own. Human live-game arrows are off by default, "
                 + "require everyone's agreement, and show an on-board indicator. Never in puzzles.",
             PAGE_STOCKFISH, Features::stockfishPatched),
         new Feature(LICHESS_PUZZLES, "Games", "glyph_game_type_puzzle", "Lichess Puzzles",

@@ -494,7 +494,7 @@ public final class MorpheSettingsActivity extends Activity {
         for (int i = 0; i < depths.length; i++) depths[i] = Analysis.DEPTH_NAMES[i] + " (" + Analysis.DEPTHS[i] + ")";
         list.addView(segments(depths, Analysis.depthIndex(), Analysis::setDepthIndex), cardParams());
 
-        list.addView(caption("Stockfish draws its arrows on finished games, the analysis boards, the game "
+        list.addView(caption("Stockfish draws its arrows in bot games, on finished games, the analysis boards, the game "
             + "explorer and Game Review; in a review by Lichess, on the moves Lichess didn't mark. Its eval "
             + "bar only shows where chess.com has none, so Game Review and the analysis board keep chess.com's "
             + "own. Live-game arrows are off by default and visibly marked when enabled; use them only with "

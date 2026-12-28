@@ -38,7 +38,10 @@ public final class Analysis {
         "com.chess.features.live.archive.ArchivedLiveGameActivity",
         "com.chess.features.versusbots.archive.ArchivedBotGameActivityV2"
     ));
-    private static final String BOT_GAME_PACKAGE = "com.chess.features.versusbots.ui.game.";
+    private static final String[] BOT_GAME_PACKAGES = {
+        "com.chess.features.versusbots.ui.game.",
+        "com.chess.features.guidedcoachgame."
+    };
     private static final String REVIEW_SCREEN = "com.chess.gamereview.v2.GameReviewActivity";
     /**
      * The analysis boards and Game Review draw chess.com's own eval bar, so they only get the arrows;
@@ -96,8 +99,9 @@ public final class Analysis {
         if (activity == null) return;
         String name = activity.getClass().getName();
         boolean withBar = SCREENS.contains(name);
-        boolean botGame = name.startsWith(BOT_GAME_PACKAGE);
+        boolean botGame = isBotGame(name);
         boolean liveGame = isLiveGame(name) && !withBar;
+        boolean disclose = botGame || liveGame;
         if (liveGame && !liveGames()) {
             wanted = null;
             if (searching) ENGINE.stopSearch();
@@ -126,10 +130,17 @@ public final class Analysis {
             View view = screen.get();
             if (view != null) {
                 Arrows.clearEngine(view);
-                if (liveGame) Arrows.showEngine(view, new int[0][], Float.NaN, 0, false, true);
+                if (disclose) Arrows.showEngine(view, new int[0][], Float.NaN, 0, false, true);
             }
         });
-        WORKER.execute(() -> analyze(fen, screen, withBar, liveGame));
+        WORKER.execute(() -> analyze(fen, screen, withBar, disclose));
+    }
+
+    private static boolean isBotGame(String activityName) {
+        for (String prefix : BOT_GAME_PACKAGES) {
+            if (activityName.startsWith(prefix)) return true;
+        }
+        return false;
     }
 
     private static boolean isLiveGame(String activityName) {
@@ -137,7 +148,7 @@ public final class Analysis {
             || activityName.startsWith("com.chess.features.gameplayv6.ui.");
     }
 
-    private static void analyze(String fen, WeakReference<View> screen, boolean withBar, boolean liveGame) {
+    private static void analyze(String fen, WeakReference<View> screen, boolean withBar, boolean disclose) {
         if (!fen.equals(wanted)) return;
         Context context = Utils.context();
         if (context == null) return;
@@ -151,11 +162,11 @@ public final class Analysis {
         searching = true;
         Engine.Result result;
         try {
-            result = ENGINE.analyze(fen, depth(), lines(), partial -> publish(fen, partial, screen, withBar, liveGame));
+            result = ENGINE.analyze(fen, depth(), lines(), partial -> publish(fen, partial, screen, withBar, disclose));
         } finally {
             searching = false;
         }
-        publish(fen, result, screen, withBar, liveGame);
+        publish(fen, result, screen, withBar, disclose);
         MAIN.removeCallbacks(IDLE);
         MAIN.postDelayed(IDLE, IDLE_MS);
     }
@@ -165,7 +176,7 @@ public final class Analysis {
         Engine.Result result,
         WeakReference<View> screen,
         boolean withBar,
-        boolean liveGame
+        boolean disclose
     ) {
         if (!fen.equals(wanted) || !result.valid()) return;
         int[][] moves = arrows() ? squares(result.moves) : new int[0][];
@@ -173,7 +184,7 @@ public final class Analysis {
         MAIN.post(() -> {
             View view = screen.get();
             if (view != null && fen.equals(wanted)) {
-                Arrows.showEngine(view, moves, score, result.mate, result.over, liveGame);
+                Arrows.showEngine(view, moves, score, result.mate, result.over, disclose);
             }
         });
     }
