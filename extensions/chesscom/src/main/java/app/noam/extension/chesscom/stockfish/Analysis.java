@@ -9,8 +9,11 @@ import android.view.View;
 
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -113,14 +116,26 @@ public final class Analysis {
             debug("Board hook fired, but no current Activity was found.");
             return;
         }
-        String name = activity.getClass().getName();
-        boolean withBar = SCREENS.contains(name);
-        boolean botGame = isBotGame(name);
-        boolean liveGame = isLiveGame(name) && !withBar;
+        String activityName = activity.getClass().getName();
+        List<String> screens = activeScreens(activity);
+        String name = activityName;
+        boolean withBar = false, botGame = false, liveGame = false, arrowScreen = false;
+        for (String screen : screens) {
+            if (SCREENS.contains(screen)) withBar = true;
+            if (isBotGame(screen)) botGame = true;
+            if (isLiveGame(screen)) liveGame = true;
+            if (ARROW_SCREENS.contains(screen)) arrowScreen = true;
+            if (!screen.equals(activityName) &&
+                (isBotGame(screen) || isLiveGame(screen) || SCREENS.contains(screen) || ARROW_SCREENS.contains(screen))) {
+                name = screen;
+            }
+        }
+        liveGame &= !withBar;
         boolean disclose = botGame || liveGame;
+        final boolean showBar = withBar;
         String screenType = botGame ? "bot game" : liveGame ? "live game" : withBar ? "finished-game/explorer screen" :
-            ARROW_SCREENS.contains(name) ? "analysis/review screen" : "unsupported screen";
-        debug("Board hook on " + name + " (" + screenType + ").");
+            arrowScreen ? "analysis/review screen" : "unsupported screen";
+        debug("Board hook on " + name + " (" + screenType + ", host " + activityName + ").");
         if (liveGame && !liveGames()) {
             wanted = null;
             if (searching) ENGINE.stopSearch();
@@ -128,8 +143,8 @@ public final class Analysis {
             debug("Ignored live game: enable Stockfish in live games for an agreed game.");
             return;
         }
-        if (!withBar && !botGame && !liveGame && !ARROW_SCREENS.contains(name)) {
-            debug("Ignored unsupported screen " + name + ".");
+        if (!withBar && !botGame && !liveGame && !arrowScreen) {
+            debug("Ignored unsupported screen hosted by " + activityName + "; visible screens: " + screens + ".");
             return;
         }
         String fen = fen(position);
@@ -160,7 +175,7 @@ public final class Analysis {
                 }
             }
         });
-        WORKER.execute(() -> analyze(fen, screen, withBar, disclose));
+        WORKER.execute(() -> analyze(fen, screen, showBar, disclose));
     }
 
     private static boolean isBotGame(String activityName) {
@@ -168,6 +183,37 @@ public final class Analysis {
             if (activityName.startsWith(prefix)) return true;
         }
         return false;
+    }
+
+    private static List<String> activeScreens(Activity activity) {
+        List<String> screens = new ArrayList<>();
+        String host = activity.getClass().getName();
+        screens.add(host);
+        try {
+            Object manager = activity.getClass().getMethod("getSupportFragmentManager").invoke(activity);
+            appendActiveFragments(manager, screens, Collections.newSetFromMap(new IdentityHashMap<>()), 0);
+        } catch (NoSuchMethodException ignored) {
+            // This Activity does not use AndroidX fragments.
+        } catch (Throwable throwable) {
+            Utils.logError("Stockfish could not inspect the active screen", throwable);
+            debug("Could not inspect child screens of " + host + ": " + throwable.getClass().getSimpleName() + ".");
+        }
+        return screens;
+    }
+
+    private static void appendActiveFragments(Object manager, List<String> screens, Set<Object> visited, int depth)
+        throws ReflectiveOperationException {
+        if (manager == null || depth >= 8) return;
+        Object value = manager.getClass().getMethod("getFragments").invoke(manager);
+        if (!(value instanceof Iterable)) return;
+        for (Object fragment : (Iterable<?>) value) {
+            if (fragment == null || !visited.add(fragment)) continue;
+            Object visible = fragment.getClass().getMethod("isVisible").invoke(fragment);
+            if (!Boolean.TRUE.equals(visible)) continue;
+            screens.add(fragment.getClass().getName());
+            Object childManager = fragment.getClass().getMethod("getChildFragmentManager").invoke(fragment);
+            appendActiveFragments(childManager, screens, visited, depth + 1);
+        }
     }
 
     private static boolean isLiveGame(String activityName) {
