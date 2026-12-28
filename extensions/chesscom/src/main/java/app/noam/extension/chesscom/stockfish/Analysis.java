@@ -42,6 +42,7 @@ public final class Analysis {
         "com.chess.features.versusbots.archive.ArchivedBotGameActivityV2"
     ));
     private static final String[] BOT_GAME_PACKAGES = {
+        "com.chess.features.versusbots.game.",
         "com.chess.features.versusbots.ui.game.",
         "com.chess.features.guidedcoachgame."
     };

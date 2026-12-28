@@ -1,3 +1,9 @@
+# [1.9.4](https://github.com/ahnafii/Noams-Morphe-Patches/compare/v1.9.3...v1.9.4) (2026-12-28)
+
+### Bug Fixes
+
+* **Chess.com:** recognize the current bot-game screen so Stockfish analysis is no longer ignored as unsupported
+
 # [1.9.0](https://github.com/ImNoammm/Noams-Morphe-Patches/compare/v1.8.2...v1.9.0) (2026-12-26)
 
 ### Features
