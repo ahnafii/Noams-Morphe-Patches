@@ -1,3 +1,10 @@
+# [1.9.9](https://github.com/ahnafii/Noams-Morphe-Patches/compare/v1.9.8...v1.9.9) (2026-12-28)
+
+### Features
+
+* **Chess.com:** use the full 12-category move-review vocabulary and Chess.com's own classification icons when available
+* **Chess.com:** rate live moves with opening-book, forced-move, missed-mate and engine-quality signals
+
 # [1.9.8](https://github.com/ahnafii/Noams-Morphe-Patches/compare/v1.9.7...v1.9.8) (2026-12-28)
 
 ### Features

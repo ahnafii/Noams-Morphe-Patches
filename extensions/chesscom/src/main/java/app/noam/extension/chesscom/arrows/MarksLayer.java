@@ -8,17 +8,22 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.AccelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 import app.noam.extension.chesscom.board.Board;
 import app.noam.extension.chesscom.board.BoardViews;
+import app.noam.extension.chesscom.Utils;
+import app.noam.extension.chesscom.gamereview.GameReview;
 
 /**
  * A board's marked squares (under the pieces) or arrows (over the resting pieces), in the
@@ -60,6 +65,7 @@ final class MarksLayer extends View {
     private final Paint badge = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint label = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
+    private final Map<String, Drawable> classificationIcons = new HashMap<>();
     private float previewX = Float.NaN;
     private float previewY;
 
@@ -200,16 +206,33 @@ final class MarksLayer extends View {
     }
 
     private void drawMoveBadge(Canvas canvas, float size, boolean flip, int square, String category) {
+        Drawable icon = classificationIcon(category);
+        if (icon != null) {
+            float dimension = size * 0.48f;
+            float centerX = Board.left(square, flip, size) + size * 0.79f;
+            float centerY = Board.top(square, flip, size) + size * 0.21f;
+            float left = Math.max(0f, Math.min(size * 8 - dimension, centerX - dimension / 2));
+            float top = Math.max(0f, Math.min(size * 8 - dimension, centerY - dimension / 2));
+            icon.setBounds(Math.round(left), Math.round(top), Math.round(left + dimension), Math.round(top + dimension));
+            icon.draw(canvas);
+            return;
+        }
         String symbol;
         int color;
         switch (category) {
+            case "BOOK": symbol = "B"; color = 0xFF8A8886; break;
             case "BRILLIANT": symbol = "!!"; color = 0xFF1BA5B8; break;
-            case "GREAT": symbol = "!"; color = 0xFF8BC34A; break;
+            case "GREAT":
+            case "GREAT_FIND": symbol = "★"; color = 0xFF5C7FFF; break;
+            case "TRICKY": symbol = "!?"; color = 0xFF9B7FEA; break;
             case "BEST": symbol = "★"; color = 0xFF81B64C; break;
+            case "EXCELLENT": symbol = "!"; color = 0xFF81B64C; break;
             case "GOOD": symbol = "✓"; color = 0xFF81B64C; break;
             case "INACCURACY": symbol = "?!"; color = 0xFFF0C15C; break;
             case "MISTAKE": symbol = "?"; color = 0xFFE69F00; break;
             case "BLUNDER": symbol = "??"; color = 0xFFDF5353; break;
+            case "FORCED": symbol = "="; color = 0xFF8A8886; break;
+            case "MISS": symbol = "X"; color = 0xFFDF5353; break;
             default: return;
         }
         float radius = size * 0.22f;
@@ -225,6 +248,21 @@ final class MarksLayer extends View {
         label.setTextAlign(Paint.Align.CENTER);
         canvas.drawText(symbol, centerX, centerY - (label.ascent() + label.descent()) / 2, label);
         label.setTextAlign(Paint.Align.LEFT);
+    }
+
+    private Drawable classificationIcon(String category) {
+        if (classificationIcons.containsKey(category)) return classificationIcons.get(category);
+        Drawable icon = null;
+        int resource = GameReview.classificationIcon(category);
+        if (resource != 0) {
+            try {
+                icon = getResources().getDrawable(resource, getContext().getTheme());
+            } catch (android.content.res.Resources.NotFoundException exception) {
+                Utils.logError("Chess.com classification drawable could not be loaded", exception);
+            }
+        }
+        classificationIcons.put(category, icon);
+        return icon;
     }
 
     private void drawDrawingPreview(Canvas canvas, float size, boolean flip) {

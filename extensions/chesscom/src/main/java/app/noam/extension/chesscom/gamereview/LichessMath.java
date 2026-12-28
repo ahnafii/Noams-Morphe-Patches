@@ -9,7 +9,7 @@ import java.util.List;
  * modules/analyse AccuracyPercent.scala), scalachess (eval WinPercent) and scalalib (Maths).
  * Scores are the engine's white-POV pawns, with a forced mate as +/-(MATE_SCORE - n).
  */
-final class LichessMath {
+public final class LichessMath {
     // Move classifications as chess.com's review reads them.
     static final String BOOK = "book";
     static final String BEST = "best";
@@ -53,7 +53,7 @@ final class LichessMath {
      * Advice.apply(prev, info) for the move from `before` to `after`: a judgment from the mover's
      * drop in winning chances, or from a mate created or lost. Null when Lichess says nothing.
      */
-    static String judgment(float before, int beforeMate, float after, int afterMate, boolean moverWhite) {
+    public static String judgment(float before, int beforeMate, float after, int afterMate, boolean moverWhite) {
         int mBefore = mate(before, beforeMate), mAfter = mate(after, afterMate);
         if (mBefore == 0 && mAfter == 0) {
             double d = winningChances(after * 100.0) - winningChances(before * 100.0);
@@ -86,14 +86,14 @@ final class LichessMath {
      * the mover loses at most 2% of expected points (0.04 of Lichess's winning chances), Good up
      * to Lichess's inaccuracy at 5%, where chess.com's starts too. Keeping or facing a mate is Excellent.
      */
-    static String unjudged(float before, int beforeMate, float after, int afterMate, boolean moverWhite) {
+    public static String unjudged(float before, int beforeMate, float after, int afterMate, boolean moverWhite) {
         if (mate(before, beforeMate) != 0 || mate(after, afterMate) != 0) return EXCELLENT;
         double d = winningChances(after * 100.0) - winningChances(before * 100.0);
         return (moverWhite ? -d : d) <= .04 ? EXCELLENT : GOOD;
     }
 
     /** The mover had a forced mate and let it go (Lichess's "Lost forced checkmate sequence"). */
-    static boolean lostMate(float before, int beforeMate, float after, int afterMate, boolean moverWhite) {
+    public static boolean lostMate(float before, int beforeMate, float after, int afterMate, boolean moverWhite) {
         int sign = moverWhite ? 1 : -1;
         int povBefore = mate(before, beforeMate) * sign, povAfter = mate(after, afterMate) * sign;
         return povBefore > 0 && povAfter <= 0;

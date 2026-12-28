@@ -15,6 +15,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -22,7 +23,10 @@ import java.util.concurrent.Executors;
 import app.noam.extension.chesscom.Features;
 import app.noam.extension.chesscom.Utils;
 import app.noam.extension.chesscom.arrows.Arrows;
+import app.noam.extension.chesscom.gamereview.BoardUtil;
 import app.noam.extension.chesscom.gamereview.GameReview;
+import app.noam.extension.chesscom.gamereview.LichessMath;
+import app.noam.extension.chesscom.gamereview.OpeningBook;
 
 /**
  * Stockfish on the phone, offline: best-move arrows, and an eval bar where chess.com has none, on
@@ -84,6 +88,11 @@ public final class Analysis {
     private static volatile boolean searching;
     private static volatile EvaluatedPosition lastEvaluatedPosition;
     private static volatile RatedMove lastRatedMove;
+    private static final List<String> gameMoveHistory = new ArrayList<>();
+    private static String gameStartFen;
+    private static String lastGameFen;
+    private static String gameHistoryScreenName;
+    private static WeakReference<View> gameHistoryScreen = new WeakReference<>(null);
     private static boolean failed;
     private static Method fenGetter;
     private static volatile String lastDebugStatus = "No Stockfish board callback recorded yet.";
@@ -93,34 +102,48 @@ public final class Analysis {
         final String screenName;
         final WeakReference<View> screen;
         final float score;
+        final int mate;
         final float[] lineScores;
         final int candidateCount;
+        final int requestedLines;
+        final String bestMove;
 
         EvaluatedPosition(String fen, String screenName, View screen, Engine.Result result) {
             this.fen = fen;
             this.screenName = screenName;
             this.screen = new WeakReference<>(screen);
             this.score = result.score;
+            this.mate = result.mate;
             this.lineScores = result.lineScores.clone();
             this.candidateCount = result.moves.size();
+            this.requestedLines = result.lineScores.length;
+            this.bestMove = result.moves.isEmpty() ? null : result.moves.get(0);
         }
     }
 
     private static final class MoveToRate {
         final float beforeScore;
+        final int beforeMate;
         final float[] lineScores;
         final int candidateCount;
+        final int requestedLines;
         final boolean whiteMoved;
         final int from;
         final int to;
+        final String playedMove;
+        final String bestMove;
 
-        MoveToRate(EvaluatedPosition before, boolean whiteMoved, int from, int to) {
+        MoveToRate(EvaluatedPosition before, boolean whiteMoved, int from, int to, String playedMove) {
             this.beforeScore = before.score;
+            this.beforeMate = before.mate;
             this.lineScores = before.lineScores;
             this.candidateCount = before.candidateCount;
+            this.requestedLines = before.requestedLines;
             this.whiteMoved = whiteMoved;
             this.from = from;
             this.to = to;
+            this.playedMove = playedMove;
+            this.bestMove = before.bestMove;
         }
     }
 
@@ -225,8 +248,11 @@ public final class Analysis {
             resetMoveTracking();
             previous = null;
         }
+        if (botGame || liveGame) recordGamePosition(fen, analysisScreenName, decor);
         MoveToRate moveToRate = botGame || liveGame ? moveToRate(previous, fen, analysisScreenName, decor) : null;
         if (moveToRate != null) lastRatedMove = null;
+        String openingStart = gameStartFen;
+        List<String> openingMoves = new ArrayList<>(gameMoveHistory);
         WeakReference<View> screen = new WeakReference<>(decor);
         wanted = fen;
         wantedScreen = screen;
@@ -242,7 +268,63 @@ public final class Analysis {
                 }
             }
         });
-        WORKER.execute(() -> analyze(fen, screen, analysisScreenName, showBar, disclose, moveToRate, playerToMove));
+        WORKER.execute(() -> analyze(
+            fen, screen, analysisScreenName, showBar, disclose, moveToRate, playerToMove, openingStart, openingMoves
+        ));
+    }
+
+    private static void recordGamePosition(String fen, String screenName, View screen) {
+        if (gameStartFen == null || lastGameFen == null || !screenName.equals(gameHistoryScreenName)
+            || gameHistoryScreen.get() != screen || isNewGame(lastGameFen, fen)) {
+            resetGameHistory(fen, screenName, screen);
+            return;
+        }
+        if (fen.equals(lastGameFen)) return;
+        if (!isSinglePly(lastGameFen, fen)) {
+            resetGameHistory(fen, screenName, screen);
+            return;
+        }
+        boolean whiteMoved = isWhiteToMove(lastGameFen);
+        int[] move = playedMove(lastGameFen, fen, whiteMoved);
+        String uci = move == null ? null : uciMove(lastGameFen, fen, move, whiteMoved);
+        if (uci == null) {
+            resetGameHistory(fen, screenName, screen);
+            return;
+        }
+        gameMoveHistory.add(uci);
+        lastGameFen = fen;
+    }
+
+    private static void resetGameHistory(String fen, String screenName, View screen) {
+        gameMoveHistory.clear();
+        gameStartFen = fen;
+        lastGameFen = fen;
+        gameHistoryScreenName = screenName;
+        gameHistoryScreen = new WeakReference<>(screen);
+    }
+
+    private static String uciMove(String beforeFen, String afterFen, int[] move, boolean whiteMoved) {
+        int from = fenSquare(move[0]), to = fenSquare(move[1]);
+        String uci = BoardUtil.squareName(from) + BoardUtil.squareName(to);
+        uci = BoardUtil.normalizeCastling(BoardUtil.parseBoard(beforeFen), uci);
+        char[] before = boardFromFen(beforeFen), after = boardFromFen(afterFen);
+        if (before == null || after == null) return null;
+        char pawn = whiteMoved ? 'P' : 'p';
+        if (before[move[0]] == pawn && (move[1] / 8 == (whiteMoved ? 7 : 0))) {
+            char promoted = Character.toLowerCase(after[move[1]]);
+            if (promoted == 'q' || promoted == 'r' || promoted == 'b' || promoted == 'n') uci += promoted;
+        }
+        return uci;
+    }
+
+    private static int fenSquare(int square) {
+        return (7 - square / 8) * 8 + square % 8;
+    }
+
+    private static boolean openingBookMove(String startFen, List<String> moves) {
+        if (startFen == null || moves.isEmpty()) return false;
+        OpeningBook.Match match = OpeningBook.lookup(startFen, moves);
+        return match != null && match.bookPlies >= moves.size();
     }
 
     private static boolean isBotGame(String activityName) {
@@ -296,7 +378,9 @@ public final class Analysis {
         boolean withBar,
         boolean disclose,
         MoveToRate moveToRate,
-        boolean playerToMove
+        boolean playerToMove,
+        String openingStart,
+        List<String> openingMoves
     ) {
         if (!fen.equals(wanted)) return;
         Context context = Utils.context();
@@ -316,19 +400,22 @@ public final class Analysis {
                 return;
             }
         }
+        boolean bookMove = moveToRate != null && openingBookMove(openingStart, openingMoves);
         debug("Stockfish started; searching at depth " + depth() + " with " + lines() + " line(s).");
         searching = true;
         Engine.Result result;
         try {
             result = ENGINE.analyze(fen, depth(), lines(),
-                partial -> publish(fen, screenName, partial, screen, withBar, disclose, moveToRate, playerToMove, false));
+                partial -> publish(
+                    fen, screenName, partial, screen, withBar, disclose, moveToRate, playerToMove, bookMove, false
+                ));
         } finally {
             searching = false;
         }
         if (!result.valid()) {
             debug("Stockfish returned no valid move. Check Morphe logs for engine errors.");
         }
-        publish(fen, screenName, result, screen, withBar, disclose, moveToRate, playerToMove, true);
+        publish(fen, screenName, result, screen, withBar, disclose, moveToRate, playerToMove, bookMove, true);
         MAIN.removeCallbacks(IDLE);
         MAIN.postDelayed(IDLE, IDLE_MS);
     }
@@ -342,6 +429,7 @@ public final class Analysis {
         boolean disclose,
         MoveToRate moveToRate,
         boolean playerToMove,
+        boolean bookMove,
         boolean finalResult
     ) {
         if (!fen.equals(wanted)) return;
@@ -353,7 +441,7 @@ public final class Analysis {
         float score = withBar && bar() ? result.score : Float.NaN;
         if (finalResult && fen.equals(wanted)) {
             if (moveToRate != null) {
-                String category = rateMove(moveToRate, result, fen);
+                String category = rateMove(moveToRate, result, fen, bookMove);
                 if (category != null) lastRatedMove = new RatedMove(moveToRate.from, moveToRate.to, category);
             }
             View view = screen.get();
@@ -413,7 +501,9 @@ public final class Analysis {
         Boolean playerWhite = Arrows.playerIsWhite(screen);
         if (playerWhite == null || playerWhite != whiteMoved) return null;
         int[] playedMove = playedMove(previous.fen, fen, whiteMoved);
-        return playedMove == null ? null : new MoveToRate(previous, whiteMoved, playedMove[0], playedMove[1]);
+        if (playedMove == null) return null;
+        String uci = uciMove(previous.fen, fen, playedMove, whiteMoved);
+        return uci == null ? null : new MoveToRate(previous, whiteMoved, playedMove[0], playedMove[1], uci);
     }
 
     private static int[] playedMove(String beforeFen, String afterFen, boolean whiteMoved) {
@@ -502,19 +592,26 @@ public final class Analysis {
         }
     }
 
-    private static String rateMove(MoveToRate move, Engine.Result afterResult, String fen) {
+    private static String rateMove(MoveToRate move, Engine.Result afterResult, String fen, boolean bookMove) {
         float afterScore = afterResult.score;
         if (Float.isNaN(afterScore) || Float.isInfinite(afterScore)) return null;
-        float before = move.whiteMoved ? move.beforeScore : -move.beforeScore;
-        float after = move.whiteMoved ? afterScore : -afterScore;
-        float loss = Math.max(0f, before - after);
-        if (loss <= 0.12f && isBrilliantSacrifice(move, afterResult, fen)) return "BRILLIANT";
-        if (loss <= 0.12f && hasOnlyGoodMove(move)) return "GREAT";
-        if (loss <= 0.12f) return "BEST";
-        if (loss <= 0.35f) return "GOOD";
-        if (loss <= 0.75f) return "INACCURACY";
-        if (loss <= 1.5f) return "MISTAKE";
-        return "BLUNDER";
+        String judgment = LichessMath.judgment(
+            move.beforeScore, move.beforeMate, afterScore, afterResult.mate, move.whiteMoved
+        );
+        if (judgment != null) {
+            return LichessMath.lostMate(move.beforeScore, move.beforeMate, afterScore, afterResult.mate, move.whiteMoved)
+                ? "MISS" : judgment.toUpperCase(Locale.ROOT);
+        }
+        if (bookMove) return "BOOK";
+        if (isForced(move)) return "FORCED";
+        boolean best = isBestMove(move);
+        if (best && isBrilliantSacrifice(move, afterResult, fen)) return "BRILLIANT";
+        if (best && hasOnlyGoodMove(move)) return "GREAT_FIND";
+        if (isTrickyMove(move, afterResult)) return "TRICKY";
+        if (best) return "BEST";
+        return LichessMath.unjudged(
+            move.beforeScore, move.beforeMate, afterScore, afterResult.mate, move.whiteMoved
+        ).toUpperCase(Locale.ROOT);
     }
 
     private static boolean isBrilliantSacrifice(MoveToRate move, Engine.Result afterResult, String fen) {
@@ -530,6 +627,18 @@ public final class Analysis {
         return piece == 'q' || piece == 'r' || piece == 'b' || piece == 'n';
     }
 
+    private static boolean isBestMove(MoveToRate move) {
+        return move.bestMove != null && move.bestMove.equals(move.playedMove);
+    }
+
+    private static boolean isForced(MoveToRate move) {
+        return move.requestedLines > 1 && move.candidateCount == 1;
+    }
+
+    private static boolean isTrickyMove(MoveToRate move, Engine.Result afterResult) {
+        return move.requestedLines > 1 && !afterResult.over && afterResult.moves.size() == 1;
+    }
+
     private static boolean hasOnlyGoodMove(MoveToRate move) {
         if (move.candidateCount < 2 || move.lineScores.length < 2) return false;
         float sign = move.whiteMoved ? 1f : -1f;
@@ -539,6 +648,11 @@ public final class Analysis {
     private static void resetMoveTracking() {
         lastEvaluatedPosition = null;
         lastRatedMove = null;
+        gameMoveHistory.clear();
+        gameStartFen = null;
+        lastGameFen = null;
+        gameHistoryScreenName = null;
+        gameHistoryScreen = new WeakReference<>(null);
     }
 
     /** The position as a FEN with all six fields, or null. */

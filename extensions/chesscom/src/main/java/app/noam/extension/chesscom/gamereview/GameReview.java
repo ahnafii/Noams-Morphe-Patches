@@ -9,11 +9,16 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.res.Resources;
 
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 import app.noam.extension.chesscom.Features;
@@ -49,6 +54,9 @@ public final class GameReview {
 
     private static final String REVIEW_MODE = "review_mode";
     private static volatile Mode mode;
+    private static final Map<String, Integer> CLASSIFICATION_ICONS = new HashMap<>();
+    private static Method nativeClassificationIconMethod;
+    private static boolean nativeClassificationIconLookupFailed;
 
     public static boolean enabled() {
         return Features.gameReviewPatched() && Features.isEnabled(Features.GAME_REVIEW);
@@ -159,6 +167,71 @@ public final class GameReview {
     public static int lichessPhrase(Object classification) {
         String type = lichessType(classification);
         return type == null ? 0 : Utils.resourceId("morphe_lichess_" + (type.isEmpty() ? "quiet" : type + "_phrase"), "string");
+    }
+
+    /** The app's own classification icon, or 0 when this app build has no matching mark. */
+    public static synchronized int classificationIcon(String name) {
+        if (CLASSIFICATION_ICONS.containsKey(name)) return CLASSIFICATION_ICONS.get(name);
+        int icon = 0;
+        try {
+            Context context = Utils.context();
+            if (context == null) return 0;
+            ClassLoader loader = context.getClassLoader();
+            Class<?> type = Class.forName("com.chess.compengine.AnalysisMoveClassification", false, loader);
+            Object classification = classificationConstant(type, name);
+            if (classification == null) {
+                Utils.log("Chess.com has no move classification named " + name + "; using the symbol fallback.");
+            } else {
+                Method lookup = nativeClassificationIconMethod(type, context);
+                Object value = lookup.invoke(null, classification);
+                if (value instanceof Integer && (Integer) value != 0
+                    && "drawable".equals(context.getResources().getResourceTypeName((Integer) value))) {
+                    icon = (Integer) value;
+                }
+                if (icon == 0) {
+                    Utils.log("Chess.com has no drawable for " + name + "; using the symbol fallback.");
+                }
+            }
+        } catch (ReflectiveOperationException | Resources.NotFoundException exception) {
+            if (!nativeClassificationIconLookupFailed) {
+                Utils.logError("Chess.com move classification icon lookup failed", exception);
+                nativeClassificationIconLookupFailed = true;
+            }
+        }
+        CLASSIFICATION_ICONS.put(name, icon);
+        return icon;
+    }
+
+    private static Method nativeClassificationIconMethod(Class<?> type, Context context)
+        throws ReflectiveOperationException {
+        if (nativeClassificationIconMethod != null) return nativeClassificationIconMethod;
+        Object book = classificationConstant(type, "BOOK");
+        if (book == null) throw new NoSuchFieldException("BOOK move classification");
+        Class<?> marks = Class.forName("com.chess.features.analysis.d", false, context.getClassLoader());
+        for (Method method : marks.getDeclaredMethods()) {
+            if (!Modifier.isStatic(method.getModifiers()) || method.getReturnType() != int.class
+                || !Arrays.equals(method.getParameterTypes(), new Class<?>[]{type})) continue;
+            method.setAccessible(true);
+            Object value = method.invoke(null, book);
+            if (value instanceof Integer && (Integer) value != 0
+                && "drawable".equals(context.getResources().getResourceTypeName((Integer) value))) {
+                nativeClassificationIconMethod = method;
+                return method;
+            }
+        }
+        throw new NoSuchMethodException("Chess.com move classification drawable lookup");
+    }
+
+    private static Object classificationConstant(Class<?> type, String name) {
+        String wanted = normalizedClassification(name);
+        for (Object value : type.getEnumConstants()) {
+            if (normalizedClassification(((Enum<?>) value).name()).equals(wanted)) return value;
+        }
+        return null;
+    }
+
+    private static String normalizedClassification(String name) {
+        return name.replaceAll("[^A-Za-z0-9]", "").toUpperCase(Locale.ROOT);
     }
 
     /**
